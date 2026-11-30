@@ -120,6 +120,10 @@ public final class ShellBridge {
                             || "screen_key".equals(ng.op) || "screen_text".equals(ng.op)
                             || "screen_find_tap".equals(ng.op)
                     ? ScreenRouter.execute(ctx, ng.op, ng.args, ng.arg)
+                    : "camera_status".equals(ng.op) || "camera_snap".equals(ng.op)
+                    ? CameraRouter.execute(ctx, ng.op, ng.arg)
+                    : "unlock".equals(ng.op)
+                    ? UnlockRouter.execute(ctx)
                     : NativeCommands.execute(ctx, ng.op, ng.arg);
             BridgeLog.log(ctx, "SHELL", logId + " native " + template
                     + " -> ok=" + r.ok + " " + r.ms + "ms"
@@ -246,6 +250,8 @@ public final class ShellBridge {
             o.put("files", FileRouter.snapshot(ctx));
             // v1.25: screen sharing module state (no frame data).
             o.put("screen", ScreenRouter.snapshot(ctx));
+            // v1.38: camera snapshot module state (no image data).
+            o.put("camera", CameraRouter.snapshot(ctx));
             // v1.30: voicemail module state (no message content).
             o.put("voicemail", VoicemailModule.snapshot(ctx));
             if (Store.getLong(ctx, Store.K_TORCH_AT, 0) > 0) {

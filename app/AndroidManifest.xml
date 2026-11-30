@@ -66,9 +66,17 @@
          verb — setTorchMode itself does not open the camera; the
          declaration covers builds that gate torch behind it, and the
          grant (if ever needed) is a one-time pm grant like
-         WRITE_SECURE_SETTINGS above. -->
+         WRITE_SECURE_SETTINGS above.
+         v1.38: CAMERA is now a real runtime permission for the
+         camera_snap module (CameraRouter): requested in-app when
+         Jonathan flips the Camera switch on, checked before every
+         capture, and a missing grant refuses typed
+         camera_permission_not_granted. Declaring it here does not
+         grant it. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
     <!-- v1.6 push channels: runtime (dangerous) permissions, requested
          ONLY when Jonathan turns the matching channel ON in
          MainActivity. Declaring them here does not grant them.

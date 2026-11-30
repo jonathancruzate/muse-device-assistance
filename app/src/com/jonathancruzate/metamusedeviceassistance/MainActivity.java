@@ -40,6 +40,9 @@ public class MainActivity extends Activity {
     private TextView screenView;
     private android.widget.CheckBox screenCheck;
     private boolean syncingScreenCheck;
+    private TextView cameraView;
+    private android.widget.CheckBox cameraCheck;
+    private boolean syncingCameraCheck;
     private TextView vmView;
     private android.widget.CheckBox vmCheck;
     private boolean syncingVmCheck;
@@ -431,6 +434,58 @@ public class MainActivity extends Activity {
                         new String[0], null);
                 runOnUiThread(() -> {
                     toast(r.ok ? r.stdoutTail : "Screenshot refused: " + r.error);
+                    refresh();
+                });
+            }).start();
+        }));
+
+        TextView cameraLabel = new TextView(this);
+        cameraLabel.setText("\nCamera (v1.38)");
+        cameraLabel.setTextSize(16);
+        root.addView(cameraLabel);
+
+        TextView cameraHint = new TextView(this);
+        cameraHint.setText("Lets Muse take ONE still photo per explicit "
+                + "command from chat (rear camera by default, or front), "
+                + "uploaded to the relay so Muse can see it — built so a "
+                + "voice-mode call can have eyes. Optional and OFF by "
+                + "default. Two gates, both yours: (1) check the box below, "
+                + "(2) grant the Camera permission when Android asks "
+                + "(checking the box asks). There is NO streaming and NO "
+                + "background capture: one command, one photo, with the "
+                + "system's normal camera-in-use indicator. While the box "
+                + "is unchecked, every snapshot command is refused — the "
+                + "capability does not exist. Phone only; inert on TV/Duo.");
+        root.addView(cameraHint);
+
+        cameraCheck = new android.widget.CheckBox(this);
+        cameraCheck.setText("Camera module: allow Muse to take a snapshot photo on command");
+        cameraCheck.setChecked(Store.getBool(this, Store.K_CAMERA_ENABLED, false));
+        if (DeviceProfile.isTv(this) || DeviceProfile.isDuo(this)) cameraCheck.setEnabled(false);
+        cameraCheck.setOnCheckedChangeListener((v, checked) -> {
+            if (syncingCameraCheck) return;
+            Store.put(this, Store.K_CAMERA_ENABLED, checked);
+            BridgeLog.log(this, "CAMERA", "module " + (checked ? "ENABLED" : "DISABLED") + " from UI");
+            if (checked && !CameraRouter.permissionGranted(this)) {
+                requestPermissions(new String[]{android.Manifest.permission.CAMERA}, 76);
+            }
+            refresh();
+        });
+        root.addView(cameraCheck);
+
+        cameraView = new TextView(this);
+        cameraView.setTextIsSelectable(true);
+        root.addView(cameraView);
+
+        root.addView(button("Take snapshot (test)", v -> {
+            if (!Store.getBool(this, Store.K_CAMERA_ENABLED, false)) {
+                toast("Camera module is off — check the box first");
+                return;
+            }
+            new Thread(() -> {
+                LoopbackAdb.Result r = CameraRouter.execute(this, "camera_snap", "rear");
+                runOnUiThread(() -> {
+                    toast(r.ok ? r.stdoutTail : "Snapshot refused: " + r.error);
                     refresh();
                 });
             }).start();
@@ -947,6 +1002,15 @@ public class MainActivity extends Activity {
                 syncingScreenCheck = true;
                 screenCheck.setChecked(Store.getBool(this, Store.K_SCREEN_ENABLED, false));
                 syncingScreenCheck = false;
+            }
+        }
+
+        if (cameraView != null) {
+            cameraView.setText(CameraRouter.uiState(this));
+            if (cameraCheck != null) {
+                syncingCameraCheck = true;
+                cameraCheck.setChecked(Store.getBool(this, Store.K_CAMERA_ENABLED, false));
+                syncingCameraCheck = false;
             }
         }
 
