@@ -1,6 +1,6 @@
 # Rename execution plan — Muse Phone Bridge → Muse Device Assistance
 
-Ordered by Jonathan on a live voice call, 2026-11-03 (19:26 EST): the
+Ordered by the user on a live voice call, 2026-11-03 (19:26 EST): the
 Device Assistance project is not a new project — the Muse Phone Bridge
 project is renamed to **Muse Device Assistance** and its APK is reused
 and extended from bridge access to full device control. Companion
@@ -16,7 +16,7 @@ over).
 ## Final-name correction (same evening, 2026-11-03)
 
 The rename was ordered twice on the same call: an interim name,
-**Muse Device Controls**, was applied first, and Jonathan superseded
+**Muse Device Controls**, was applied first, and the user superseded
 it minutes later with the final name, **Muse Device Assistance**
 (slug `muse-device-assistance`). A final-name sweep the same evening
 moved every surface the interim pass created or updated — project
@@ -26,7 +26,7 @@ plugin references — to the final name. Nothing about the staging
 below changes: the APK label + package rename stays staged (target
 label "Muse Device Assistance", target package
 `com.jonathancruzate.metamusedeviceassistance`), Phase 2 actuation
-stays DISARMED, and Jonathan's one manual step is now the GitHub repo
+stays DISARMED, and the user's one manual step is now the GitHub repo
 rename `muse-phone-bridge` → `muse-device-assistance` (staged step A).
 
 ## What the renamed app already is (v1.3.2, verified from the repo)
@@ -43,25 +43,25 @@ rename `muse-phone-bridge` → `muse-device-assistance` (staged step A).
   (holds `WRITE_SECURE_SETTINGS`).
 - Tailscale reviver (v1.3.2) with per-episode notifications.
 - Phase 2 actuation machinery (capture-based routine firing, night
-  only) shipped **DISARMED** — arm switch default OFF, Jonathan's
+  only) shipped **DISARMED** — arm switch default OFF, the user's
   in-app gates. The rename changes none of this.
 
 ## Executed in this pass (2026-11-03, local, verified)
 
 1. **Canonical local directory renamed:**
-   `~/workspace/muse-phone-bridge/` → merged into the existing
-   `~/workspace/muse-device-assistance/` (the pass-1 project home).
+   `<workspace>/muse-phone-bridge/` → merged into the existing
+   `<workspace>/muse-device-assistance/` (the pass-1 project home).
    Contents moved: `app/`, `github-export/`, `SKILL.md`,
    `github-export.muse-github-snapshot-sync.json`. The pre-rename
    project README is preserved verbatim at
    `docs/project-readme-pre-rename-2026-11-03.md`. Verified: old path
-   no longer exists; no script in `~/workspace/bin/` references the
+   no longer exists; no script in `<workspace>/bin/` references the
    old path (grep-verified — the ADB lanes read state files, not the
    project dir), `app/build.sh` carries no self-path (only SDK/JDK
    paths), and no goal script references the old path.
 2. **Companion skill renamed:**
-   `~/workspace/custom-skills/local-muse-phone-bridge/` →
-   `~/workspace/custom-skills/local-muse-device-assistance/`, retitled
+   `<workspace>/custom-skills/local-muse-phone-bridge/` →
+   `<workspace>/custom-skills/local-muse-device-assistance/`, retitled
    "Muse Device Assistance", with the rename status stated at the top:
    project/skill/connector renamed; installed app label, package, and
    wire names explicitly unchanged pending the staged build below.
@@ -69,7 +69,7 @@ rename `muse-phone-bridge` → `muse-device-assistance` (staged step A).
    byte-identical (md5-verified).
 3. **Snapshot-sync record updated:** every `source_dir` in
    `github-export.muse-github-snapshot-sync.json` now points at
-   `/home/hatch/workspace/muse-device-assistance/github-export`
+   `<workspace>/muse-device-assistance/github-export`
    (JSON re-validated). The `repo` fields deliberately still say
    `muse-phone-bridge` — see staged step A.
 4. **Connector doc reworked:** the Device Assistance connector now
@@ -113,7 +113,7 @@ installed alongside the old package; every re-grant was applied and
 read back (notification-listener access for the new
 `GroundTruthListener` — including removal of a stray user-95 clone
 listener entry, `WRITE_SECURE_SETTINGS`, deviceidle whitelist,
-`POST_NOTIFICATIONS`, `NEARBY_WIFI_DEVICES`); Jonathan entered the
+`POST_NOTIFICATIONS`, `NEARBY_WIFI_DEVICES`); the user entered the
 Worker base URL + secret in the new app and pressed Start bridge;
 fresh reports from the new package landed in `phonebridge:report`
 with `parse_ok=true` ground truth; the alarm lanes were verified
@@ -130,7 +130,7 @@ versionName 1.3.2, label "Muse Device Assistance", APK SHA-256
 `3b2adc07d64eb000369f316bfa6f713a376e49c357109aba842166d82ab06166`.
 The staged text below is kept for the record.
 
-Per Jonathan's rule the APK's label becomes "Muse Device Assistance"
+Per the user's rule the APK's label becomes "Muse Device Assistance"
 and the package becomes `com.jonathancruzate.metamusedeviceassistance`.
 This was staged, not executed 2026-11-03, because it is a new app
 identity and swapping it under tonight's live lanes (bridge reports,
@@ -138,7 +138,7 @@ Tailscale reviver, ADB self-heal) without the full sequence would
 silence the bridge: the new package starts with no notification
 access, no battery exemption, no `WRITE_SECURE_SETTINGS` grant, no
 Worker secret, and no Phase 2 state. Sequence when it is built
-(daytime, ADB lane up, Jonathan reachable):
+(daytime, ADB lane up, the user reachable):
 
 1. Build the renamed APK from this project's sources (label +
    applicationId + source package path renamed; signing key
@@ -158,7 +158,7 @@ Worker secret, and no Phase 2 state. Sequence when it is built
      exemption (`dumpsys deviceidle whitelist +<new package>`);
      `pm grant` `WRITE_SECURE_SETTINGS` for the **new** package —
      the same one-time grant pattern the current package received.
-   - **Jonathan's taps (his alone, never automated):** enter the
+   - **the user's taps (his alone, never automated):** enter the
      Worker base URL + mode-state secret in the new app's setup
      screen (the secret lives only in on-device prefs — Muse never
      extracts, carries, or re-enters it); press **Start bridge**;
@@ -176,13 +176,13 @@ Worker secret, and no Phase 2 state. Sequence when it is built
    ADB endpoint + Tailscale objects present, one heartbeat cycle.
 5. Only then: stop + uninstall the old package, and in the same
    handling update the surfaces that key on the old identity —
-   `~/workspace/phone-toolkit/` audit baselines (the Tending §13
+   `<workspace>/phone-toolkit/` audit baselines (the Tending §13
    census names Phone Bridge / its package), the cron bodies that
    name the app (nightly-automations-review §13; the
    adb-tooling-backlog build run's item 3), and this skill's
    identity section.
 6. Phase 2 stays DISARMED through the whole swap: nothing is linked
-   in either package until Jonathan runs the link/arm gates in the
+   in either package until the user runs the link/arm gates in the
    new app himself.
 
 ### C. Cron bodies carrying the old name — staged with step B
@@ -227,7 +227,7 @@ client, allowlisted commands over the Worker channel), which the
 2026-11-04 backlog build run is already scoped to design + build.
 No extension command is claimed working until it is verified on the
 S24+ by report/read-back. Device-specific support is **not** part of
-this core extension scope: per Jonathan's plugin architecture
+this core extension scope: per the user's plugin architecture
 decision (2026-11-03), the core APK stays sleek and slim and device
 support plugs in as device connectors registered against the host —
 Galaxy Buds first (namespace `buds`; its verb contract, e.g.

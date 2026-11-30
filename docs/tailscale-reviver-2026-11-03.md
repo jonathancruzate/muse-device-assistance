@@ -12,7 +12,7 @@ the OS to keep Tailscale's VPN service alive and relaunch it when
 killed.
 
 Live test, the same night it shipped: after ~12 minutes of assertion
-cycles, Jonathan opened Settings → VPN → Tailscale and found
+cycles, the user opened Settings → VPN → Tailscale and found
 **Always-on OFF**, and switched it on manually. The writes had never
 taken effect. The 02:36 EST heartbeat report in the mode-sync Worker
 confirmed the neighboring facts at the same time:
@@ -70,7 +70,7 @@ reviver:
 - Build: versionCode 6, same signing cert as all prior versions
   (`4dcb45fa…`), APK 144,629 bytes, SHA-256
   `1f2055ca02987af63cfea50d9610200223b2ec73d3ba4a7601a2d9ea7cd45cae`.
-- Installed on-device by Jonathan and opened once. The Worker report
+- Installed on-device by the user and opened once. The Worker report
   at **2026-11-03T07:43:06Z** carried the new shape:
   `tailscale: {installed: true, up: true, ip: 100.88.51.94,
   battery_exempt: true, reviver_armed: true, down_since: 0,
@@ -82,7 +82,7 @@ reviver:
 ## (e) The OS toggle stays user-owned
 
 The Android always-on VPN toggle for Tailscale — switched on
-manually by Jonathan on 2026-11-03 — remains complementary and
+manually by the user on 2026-11-03 — remains complementary and
 user-owned: it is the OS-level protection, set through the only path
 that works. The guardian complements it with detection, revival
 attempts, escalation, and a reporting trail; it never claims to

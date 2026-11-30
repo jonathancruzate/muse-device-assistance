@@ -220,6 +220,17 @@ public final class Store {
     public static final String K_SCREEN_LAST_INPUT = "screen_last_input"; // last input summary
     public static final String K_SCREEN_LAST_INPUT_AT = "screen_last_input_at";
 
+    // Camera snapshots (v1.38) — see docs/v1.38-camera-snap-2026-11-29.md.
+    // The module switch is Jonathan's alone (screen-module pattern):
+    // while K_CAMERA_ENABLED is false every camera_snap refuses typed
+    // (camera_module_disabled) — the capability does not exist.
+    // camera_status always answers. These keys are bookkeeping only:
+    // enable belief, last capture time, last outcome, last image hash.
+    public static final String K_CAMERA_ENABLED = "camera_enabled";   // module switch (default false)
+    public static final String K_CAMERA_LAST_SNAP_AT = "camera_last_snap_at"; // epoch ms of last successful capture
+    public static final String K_CAMERA_LAST_STATUS = "camera_last_status";   // last outcome (short string)
+    public static final String K_CAMERA_LAST_SHA = "camera_last_sha";         // sha256 of the last captured JPEG
+
     // Duo companion (v1.26) — DuoRitual bookkeeping, carried in the
     // report's duo object (state only). K_DUO_RITUAL_ENABLED is the
     // ritual master switch — Jonathan's alone (voice-module

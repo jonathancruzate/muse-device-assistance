@@ -650,6 +650,35 @@ public class ShellAllowlistTest {
     expect(lpOk.allowed && "local_pair_open".equals(lpOk.op), "local_pair_open no-arg -> local_pair_open op");
     expect(!ShellAllowlist.checkNative("local_pair_open", List.of("x")).allowed, "local_pair_open arg refused");
 
+    // ---- v1.38 camera gate ----
+    expect(ShellAllowlist.isNativeTemplate("camera_snap"), "camera_snap is native template");
+    expect(ShellAllowlist.isNativeTemplate("camera_status"), "camera_status is native template");
+    ShellAllowlist.NativeGate csOk = ShellAllowlist.checkNative("camera_status", List.of());
+    expect(csOk.allowed && "camera_status".equals(csOk.op), "camera_status no-arg -> camera_status op");
+    expect(!ShellAllowlist.checkNative("camera_status", List.of("rear")).allowed,
+            "camera_status arg refused");
+    ShellAllowlist.NativeGate snapDef = ShellAllowlist.checkNative("camera_snap", List.of());
+    expect(snapDef.allowed && "camera_snap".equals(snapDef.op) && "rear".equals(snapDef.arg),
+            "camera_snap no-arg -> camera_snap op, rear default");
+    ShellAllowlist.NativeGate snapFront = ShellAllowlist.checkNative("camera_snap", List.of("front"));
+    expect(snapFront.allowed && "front".equals(snapFront.arg),
+            "camera_snap front -> front arg");
+    ShellAllowlist.NativeGate snapRear = ShellAllowlist.checkNative("camera_snap", List.of("rear"));
+    expect(snapRear.allowed && "rear".equals(snapRear.arg),
+            "camera_snap rear -> rear arg");
+    expect(!ShellAllowlist.checkNative("camera_snap", List.of("side")).allowed,
+            "camera_snap bad facing refused");
+    expect(!ShellAllowlist.checkNative("camera_snap", List.of("FRONT")).allowed,
+            "camera_snap uppercase facing refused");
+    expect(!ShellAllowlist.checkNative("camera_snap", List.of("rear", "front")).allowed,
+            "camera_snap two args refused");
+    expect(!ShellAllowlist.checkNative("camera_snap", List.of("rear;reboot")).allowed,
+            "camera_snap injection arg refused");
+    expect(!ShellAllowlist.check("camera_snap", List.of()).allowed,
+            "camera_snap has no shell form");
+    expect(!ShellAllowlist.check("camera_status", List.of()).allowed,
+            "camera_status has no shell form");
+
     System.out.println(fails==0?"ALL_PASS":"FAILURES:"+fails);
   }
 }

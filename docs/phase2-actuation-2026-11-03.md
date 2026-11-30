@@ -30,7 +30,7 @@ every gate below is passed, in order.
 
 ## Gates to live night actuation
 
-1. **Link Night (Jonathan, ~30 s at the phone).** In the app: "Link
+1. **Link Night (the user, ~30 s at the phone).** In the app: "Link
    routine: Night (Switch Sleep mode)" → in Samsung's picker choose the
    **Switch Sleep mode** routine. Success = the app shows it linked with
    the routine's name. Then "Test fire: Night routine" once — Sleep must
@@ -40,7 +40,7 @@ every gate below is passed, in order.
    incumbent system for several nights; the verdicts must agree with the
    census (the Phase 1 calibration doc is the format for recording
    disagreements).
-3. **Arm (Jonathan, in the app).** Check the Phase 2 arm box. From that
+3. **Arm (the user, in the app).** Check the Phase 2 arm box. From that
    moment the bridge fires Night on drift, once per Worker request,
    verified by the following dump. MacroDroid's mode macros stay
    installed and untouched the whole time — unarming (one checkbox) is

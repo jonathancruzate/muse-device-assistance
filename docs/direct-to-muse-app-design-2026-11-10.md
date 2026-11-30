@@ -1,6 +1,6 @@
 # Direct-to-Muse-app delivery — design (2026-11-10)
 
-Jonathan's order (2026-11-10 00:35 EST): Device Assistance's data should be
+the user's order (2026-11-10 00:35 EST): Device Assistance's data should be
 pushed directly to the Muse app on the phone — no Cloudflare Worker, no
 box relay, no VM relay in the phone's path. This doc grounds that in the
 surfaces that actually exist, splits the data by what each surface can
@@ -38,7 +38,7 @@ carry, and names the one residual piece honestly.
   (`~/docs/devices/tailscale.md`). The phone can never dial it. (This
   also reconciles the endpoint-home discrepancy: the 2026-11-09 cutover
   record put the relay on the Hetzner box, `100.85.53.70:8792`;
-  Jonathan's understanding was "your vm." The box was the only
+  the user's understanding was "your vm." The box was the only
   tailnet-reachable home that existed — and per the 2026-11-10 redesign
   order, both are now superseded anyway.)
 
@@ -76,7 +76,7 @@ app posts notification → Android notification service → **Muse app
 (paired) reads it** → Muse platform → the agent's existing
 phone-notify consumers. No Worker, no relay, no DA involvement.
 
-Interim step (no build needed): Jonathan turns the Notifications push
+Interim step (no build needed): the user turns the Notifications push
 channel OFF in DA's in-app toggles (his alone to flip). The flood and
 the cap burn stop being able to recur from DA.
 
@@ -143,7 +143,7 @@ Rejected alternatives, with reasons:
   Note: v1.10.0 as built carries none of this — its PiP work is
   unaffected, but it cannot complete a transport switch to an http base.
 - **Muse app / phone side:** nothing. No API exists to change; the
-  pairing already carries its half. Jonathan's one interim tap: DA
+  pairing already carries its half. the user's one interim tap: DA
   Notifications channel off.
 - **Worker:** `/device-push`, `/phone-bridge/*`, `/mode-state`
   phone-facing lanes retire once (a) the platform pipe is the sole
@@ -159,8 +159,8 @@ deleted that day); it last ledgered any DA item 2026-11-09T17:41:28Z
 and its notify staging is empty; pending_replies' newest item
 (2026-11-09T15:05:56Z) came from the deleted drain. The Muse app's
 "From this device" catalog is PULL (Muse-initiated device.invoke
-round-trips), exactly as Jonathan stated — it feeds no notification
-ledger. Jonathan's corrected spec (2026-11-10 00:53–00:55 EST)
+round-trips), exactly as the user stated — it feeds no notification
+ledger. the user's corrected spec (2026-11-10 00:53–00:55 EST)
 therefore governs: channels KEPT; loop fixed at the source by
 ignoring always-running notifications (+ self-package exclusion);
 data path local-first with a tailnet-https bridge as worst case.

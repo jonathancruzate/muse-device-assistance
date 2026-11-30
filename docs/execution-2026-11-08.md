@@ -1,7 +1,7 @@
-# Complete-execution run — 2026-11-08 (Jonathan's order, same day)
+# Complete-execution run — 2026-11-08 (the user's order, same day)
 
 Executed by Muse (subagent session for the Device Assistance
-complete-execution prep). Jonathan was present in the parent chat for
+complete-execution prep). the user was present in the parent chat for
 later phone steps; nothing was asked of him in this run. Phase 2
 actuation was NOT armed, linked, or test-fired — it remains DISARMED
 (the live report's plan line still reads "(shadow: not fired)").
@@ -10,14 +10,14 @@ actuation was NOT armed, linked, or test-fired — it remains DISARMED
 
 The task brief said the endpoints "reportedly did NOT exist as of
 2026-11-05". That was stale: the channel was built into
-`~/workspace/cloudflare-workers/mode-sync/worker.js` on 2026-11-05
+`<workspace>/cloudflare-workers/mode-sync/worker.js` on 2026-11-05
 (20:19 edit; `phone-bridge-cmd.sh` + `test-commands.mjs` landed the
 same day) and was already deployed — the deployed script fetched via
 the Cloudflare API on 2026-11-08 was byte-identical to the local
 `worker.js` before this run's edit.
 
 Live verification (2026-11-08 ~07:08Z, against
-`https://jonathancruzate.com/mode-sync`):
+`https://example.com/mode-sync`):
 
 - `GET /phone-bridge/command-status` (no id) → `{"pending":[]}`
 - `GET /phone-bridge/commands` on the empty queue → HTTP 200
@@ -64,7 +64,7 @@ landed without being recorded in the skill/connector docs (both
 still described v1.3.2 as the installed version of record). This run
 re-installed in place and verified everything by read-back:
 
-- Lane: `~/workspace/bin/adb-ensure.sh` (Worker-reported endpoint
+- Lane: `<workspace>/bin/adb-ensure.sh` (Worker-reported endpoint
   port + tailnet host 100.88.51.94, local forward `localhost:14253`;
   device SM_S926U1). Note: with the Shield also attached
   (127.0.0.1:5556), always pass `-s <serial>` — bare `adb` commands
@@ -98,7 +98,7 @@ re-installed in place and verified everything by read-back:
     192.168.1.153:43869 (Wi-Fi LAN; port is the volatile part),
     Tailscale up at 100.88.51.94.
 
-## (c) Pairing prep — everything staged; Jonathan's step is minimal
+## (c) Pairing prep — everything staged; the user's step is minimal
 
 Pairing itself was NOT attempted (it needs his hands on the phone,
 by design) and no code was requested. State: `paired:false`,
@@ -115,7 +115,7 @@ Correction to the run brief: the connector's EXTENSION verbs
 the shipped `ShellAllowlist` contains shell templates only, and
 there is no `am start` / intent / media / torch template. Those
 verbs remain EXTENSION (a future build). What pairing unlocks, and
-the verification order once Jonathan reports "paired":
+the verification order once the user reports "paired":
 
 1. Report read-back: `shell_bridge.paired=true`,
    `self_test_ok=true`, `on=true` in `GET /phone-bridge/report`
@@ -138,7 +138,7 @@ rules — not fired by this prep.
 
 ## (e) Pairing session 03:43 EST — paired, self-test failed; v1.4.1 fix built + installed
 
-Jonathan ran the pairing session at 2026-11-08 03:43 EST and sent
+the user ran the pairing session at 2026-11-08 03:43 EST and sent
 the in-app log (screenshot `Screenshot_20261108_034420_9_386j.png`):
 
 - `03:43:02 [ADB_ENDPOINT] pairing window advertised at 192.168.1.153:37695`
@@ -205,7 +205,7 @@ app-private key and prefs were untouched (update install, no data
 clear), so **no re-pairing is needed**. Phase 2 remains DISARMED
 (report plan line still "(shadow: not fired)").
 
-**Next step (Jonathan, ~30 s):** open the app → "Run shell
+**Next step (the user, ~30 s):** open the app → "Run shell
 self-test (battery)" in the Local shell bridge section → expect
 "Self-test passed — shell bridge armed". The bridge is **not
 live** until that passes AND the chat side runs the first Worker
@@ -223,7 +223,7 @@ one-time in-app pairing. Phase 2 actuation DISARMED."
 
 ## (f) Device care crash flag 10:14 EST — dataSync FGS budget crash-loop; v1.4.2 fix built + installed
 
-Jonathan screenshotted Samsung Device care (10:14 EST): "1 app with
+the user screenshotted Samsung Device care (10:14 EST): "1 app with
 app crashes: Muse Device Assistance" (alongside the intentional
 Unrestricted-battery flag, which is by design and untouched).
 
@@ -303,7 +303,7 @@ pid, no exit record). The Device care crash flag itself will only
 clear from Samsung's side on its own schedule; the underlying
 crashing has stopped.
 
-**Self-test:** still `self_test_ok:false` — Jonathan has not yet
+**Self-test:** still `self_test_ok:false` — the user has not yet
 had a stable app to tap it in. With v1.4.2 proven stable, the
 standing next step applies again: app → "Run shell self-test
 (battery)" → then the chat side runs the first Worker `battery`
@@ -318,7 +318,7 @@ live service record read `isForeground=true types=0x40000000`
 
 ## (g) Self-test failure — real root cause found (libadb end-of-stream race); v1.4.3 fix built, installed, and PROVEN end-to-end (17:07–17:43 EST)
 
-Jonathan re-paired fresh at 17:07 EST (the 16:57 failure was a
+the user re-paired fresh at 17:07 EST (the 16:57 failure was a
 dropped digit in the pairing port — 3759 for 37359 — not an IP
 problem). Pairing succeeded (system Paired devices shows
 `muse-device-assistance` alongside `@htch-runtime`), connects
@@ -435,7 +435,7 @@ first end-to-end completions in the channel's history. One item
 remains, and it is bookkeeping, not function: the report's
 `self_test_ok` flag is set only by the in-app self-test
 (`ShellBridge.runSelfTest`, the same `LoopbackAdb.execute` path
-just proven), so it still reads false until Jonathan taps "Run
+just proven), so it still reads false until the user taps "Run
 shell self-test (battery)" once in the app; the tap exercises the
 identical code path and is expected to pass. Phase 2 remains
 DISARMED and untouched — plan line still "(shadow: not fired)".
@@ -449,7 +449,7 @@ not run, same as the (a)–(f) runs above.
 
 ## (h) v1.5 extension pack — built, installed, and live-verified verb by verb; voice-mode module built (gate proven, enable steps staged); Gadget SDK leverage evaluated (20:35–21:57 EST)
 
-Jonathan's instruction, verbatim: "Build the v1.5 extension pack
+the user's instruction, verbatim: "Build the v1.5 extension pack
 next" + "Leverage the judge gadget sdk as much as might make
 sense", plus two additions the same night: the voice-mode
 self-activation module (his words: "allowing you to turn on voice
@@ -509,7 +509,7 @@ Shortcut's proven classes ported in (`VoiceState`, `VoiceLauncher`,
 exact text/desc labels, end-call ids/labels with Back→Home
 fallback, state persisted on-device), wrapped in
 `VoiceModeModule`'s two-key gate: the Worker verb is REFUSED
-unless (1) Jonathan enables the module in-app (checkbox, default
+unless (1) the user enables the module in-app (checkbox, default
 OFF — `Store.K_VOICE_ENABLED`) AND (2) the accessibility service
 is granted and running. Reports carry `voice_enabled` /
 `voice_active`; the app UI shows module + service state and has a
@@ -556,15 +556,15 @@ fact confirm no stray dnd/flashlight/volume changes.)
 | Verb (template) | Result | Independent read-back |
 |---|---|---|
 | `screen.foreground` (`screen_foreground`) | LIVE — ok:true, 55–158 ms | Returns the real `mCurrentFocus` line (Muse app; Messenger `InCallActivity` during his call) |
-| `app.launch` (`app_launch`) | LIVE — ok:true | ADB-lane focus proof (MapsActivity foreground); Worker run: "its current task has been brought to the front"; **Jonathan's own observation, 20:41 EST in chat: "App control is working well and opening apps, fyi"** |
+| `app.launch` (`app_launch`) | LIVE — ok:true | ADB-lane focus proof (MapsActivity foreground); Worker run: "its current task has been brought to the front"; **the user's own observation, 20:41 EST in chat: "App control is working well and opening apps, fyi"** |
 | `nav.open` (`nav_open`) | LIVE — ok:true | Intent delivered (`dat=google.navigation:q=Astoria`, Maps task fronted). Foreground read-backs in the same window were polluted by his active Messenger call's in-call UI (focus held by `InCallActivity`, once null mid-transition) — the intent + task evidence stands; a clean focus delta was not capturable while he was on the call |
 | `media.play_pause` / `media.next` / `media.previous` | LIVE — all ok:true | Effect proven on the ADB lane pre-encoding (Spotify state + track-index read-backs). The Worker `media_play_pause` fired while no session was active later (session had ended; phone in his hands), so no fresh session delta was observable for that one fire |
 | `media.volume` (`media_volume` raise/lower, `media_volume_set`, `media_volume_get`) | LIVE — all ok:true | get=12 baseline → raise → get=15 → set 12 → get=12 exactly. The raise step read +3, not the +1 the quiet lane showed earlier — the run happened during his call, when the media-session adjust step differs / his own button presses interleave; the set+get pair is exact, and volume was restored to 12 |
 | `dnd.set` (`dnd_on`/`dnd_off` shell templates) | LIVE — ok:true | ADB-lane read-back in the same minute: `zen_mode` 0→**2** after `dnd_on`, 2→**0** after `dnd_off`. FIRST attempt (during his call) read 0 a cycle later — state interference while a call/Mode held zen; the tight-coupled retest is unambiguous. **The live lane for `dnd.set` is now the in-app shell template; the MacroDroid delegated pair remains the fallback** |
 | `flashlight.set` (`flashlight`/`flashlight_status`, native) | LIVE — ok:true | Camera-service event log: "Torch for camera id 0 turned on for client PID 13954" (the app); `flashlight_status` read back **torch=on**; off → status **torch=off** (final state verified off). Two earlier on→off readings are explained by the same log: torch activity from another client PID at 21:46 and the phone in active use — the torch was turned off again within the minute those times. Cosmetic known-lag: the result text's "(callback-confirmed)" vs "(set accepted)" depends on a 150 ms beat in `setTorch`; the callback record (what `flashlight_status` reads) catches up within the cycle — status is the truth path |
-| `voice_mode` (native, module) | BUILT — NOT LIVE | Gate proof via Worker: `voice_mode toggle` → **ok:false, "refused: voice module disabled"** (cmd-4c46d6bf) — disabled means the capability does not exist, exactly as designed. Full toggle awaits Jonathan's two enable steps (below) |
+| `voice_mode` (native, module) | BUILT — NOT LIVE | Gate proof via Worker: `voice_mode toggle` → **ok:false, "refused: voice module disabled"** (cmd-4c46d6bf) — disabled means the capability does not exist, exactly as designed. Full toggle awaits the user's two enable steps (below) |
 
-**Voice module — Jonathan's two enable steps (staged exactly):**
+**Voice module — the user's two enable steps (staged exactly):**
 (1) Open Muse Device Assistance → check "Voice module: allow
 Muse voice-mode start/stop from chat". (2) Settings →
 Accessibility → Installed apps → Muse Device Assistance → On.
@@ -573,9 +573,9 @@ shortcut skill's way: the voice session must OBSERVABLY start
 (audio session / Muse voice UI), never on the tap alone. Until
 then the verb stays labeled built-but-not-live everywhere.
 
-**Gadget SDK leverage report (Jonathan: "leverage the judge
+**Gadget SDK leverage report (the user: "leverage the judge
 gadget sdk as much as might make sense"):**
-- Inventory: `~/workspace/muse-gadget-sdk/` = ESP32 firmware +
+- Inventory: `<workspace>/muse-gadget-sdk/` = ESP32 firmware +
   Linux `musegadget` Python host (BLE pairing to the Muse app,
   commands via `/etc/musegadget/commands.d/*.json`) + a skills
   catalog of consumer-gadget playbooks. Its `android/` tree is a
@@ -584,7 +584,7 @@ gadget sdk as much as might make sense"):**
   (nothing forced).**
 - (a) Routing a pack capability through a gadget host: REJECTED
   on live-state evidence. The Windows PC / Shield bridge project
-  (`~/workspace/muse-gadget-windows-shield/`) is design/build
+  (`<workspace>/muse-gadget-windows-shield/`) is design/build
   only and has **never paired** (its own record: zero connections
   ever); the `shield/` tree is an empty placeholder. No pack verb
   targets a gadget-host device anyway (all seven are phone
@@ -599,9 +599,9 @@ gadget sdk as much as might make sense"):**
   registration), and the gate mirrors the SDK's command-table
   discipline: fixed named commands, typed/validated args, no
   free-form execution strings.
-- (c) Jonathan's example — "the sdk says you can probably see my
+- (c) the user's example — "the sdk says you can probably see my
   screen with Home Link we have" — evaluated against
-  `protocols/VIDEO.md`, `~/workspace/muse-home-link/BUILD.md`,
+  `protocols/VIDEO.md`, `<workspace>/muse-home-link/BUILD.md`,
   and the skills catalog. **Verdict: no existing gadget/Home Link
   surface gives Muse screen visibility, and VIDEO.md cannot
   serve `screen.foreground`.** Reasons: (1) VIDEO.md streams
@@ -616,7 +616,7 @@ gadget sdk as much as might make sense"):**
   fact (which package holds focus), not pixels — already proven
   via `dumpsys`. What real Muse-side screen visibility WOULD
   take: MediaProjection capture inside Device Assistance itself
-  (per-session consent grant from Jonathan on-device; a new
+  (per-session consent grant from the user on-device; a new
   capture + transport path, privacy-sensitive) — recorded here as
   a STAGED FOLLOW-ON, not built, not blocking. A gadget-display
   build (S3 panel + firmware + Gadgets Test app streaming) would
@@ -635,9 +635,9 @@ SKILL.md, this record, and the export README v1.5.0 build
 record). The GitHub push itself was not run, same as the
 (a)–(g) runs above.
 
-## (i) FULL BUILD — v1.5.1 + voice close-out + Galaxy Buds plugin (2026-11-08 22:42–23:20 EST, Jonathan's "Full build" order)
+## (i) FULL BUILD — v1.5.1 + voice close-out + Galaxy Buds plugin (2026-11-08 22:42–23:20 EST, the user's "Full build" order)
 
-Executed by Muse (subagent) on Jonathan's explicit FULL BUILD order
+Executed by Muse (subagent) on the user's explicit FULL BUILD order
 (22:42 EST) after the parent's live voice test. Phase 2 actuation
 was NOT armed, linked, or test-fired — it remains DISARMED. Nothing
 was re-paired. No secret or key material was logged anywhere in
@@ -645,7 +645,7 @@ this run.
 
 ### 1. Rename + name audit (item 1) — DONE, grant survived
 
-- Jonathan's screenshot showed the accessibility Settings row as
+- the user's screenshot showed the accessibility Settings row as
   "Muse Device Assistance voice mode shortcut"; his order: just
   call it **Muse Device Assistance**. In `AndroidManifest.xml` the
   labels for BOTH services (`VoiceAccessibilityService`,
@@ -685,11 +685,11 @@ this run.
 
 ### 3. Voice-mode close-out (item 2) — LIVE
 
-- Parent's enabling test (context): Jonathan enabled the module
+- Parent's enabling test (context): the user enabled the module
   (in-app switch + accessibility grant); parent fired Worker
   `cmd-870e1b61` `voice_mode on` at 22:39:40 EST → ok:true,
   "voice_mode=on dispatched"; `screen_foreground` showed
-  `com.facebook.aura`; Jonathan confirmed in chat: "It worked".
+  `com.facebook.aura`; the user confirmed in chat: "It worked".
 - On v1.5.1, this run re-verified the full toggle pair, singly
   enqueued (a WhatsApp voice call was live on the phone at first
   check — `screen_foreground` `cmd-00ae3c54` showed
@@ -711,9 +711,9 @@ this run.
   both skill copies (voice section rewritten; copies diff-verified
   identical).
 
-### 4. The silent-session bug + SPEAK-FIRST rule (Jonathan, 23:06/23:09 EST)
+### 4. The silent-session bug + SPEAK-FIRST rule (the user, 23:06/23:09 EST)
 
-- Jonathan's report, verbatim (23:06 EST): "when you call me you
+- the user's report, verbatim (23:06 EST): "when you call me you
   don't realize you call me on the phone and just stay silent."
   Clarification (23:09 EST): scope is ONLY the Device Assistance
   voice_mode path — the agentring phone line is fine. The concrete
@@ -773,7 +773,7 @@ parent-landed).
 
 - Form: separate APK per the plugin model (host stays slim) —
   package `com.jonathancruzate.metamusebuds`, label "Muse Galaxy
-  Buds", project `~/workspace/muse-galaxy-buds/plugin/`. Surface:
+  Buds", project `<workspace>/muse-galaxy-buds/plugin/`. Surface:
   exported `BudsService` (the host's command endpoint) +
   `BudsCommandActivity` fallback + a setup/status MainActivity.
   Clean-room protocol implementation from the documented
@@ -818,7 +818,7 @@ parent-landed).
   Also flagged as inferred-not-proven: the NOISE_CONTROLS set
   frame, the EQUALIZER send form, UPDATE_TIME endianness; and
   the Buds2 case-battery offset (export `case` stays null).
-  **Exact gating step:** Jonathan takes the Buds2 out so they
+  **Exact gating step:** the user takes the Buds2 out so they
   connect (A2DP CONNECTED), then one run fires `buds status`,
   `buds noise anc`, `buds noise off` with export read-backs.
 
@@ -844,10 +844,10 @@ parent-landed).
   voice LIVE) in both copies (identical); **new skill
   `local-galaxy-buds`** created to the standard (how it works /
   setup / how to use / honest verification status) in both copies
-  (`~/workspace/muse-galaxy-buds/SKILL.md` +
+  (`<workspace>/muse-galaxy-buds/SKILL.md` +
   custom-skills); Muse Voice Mode Shortcut skill checked current
   for its own app and given a cross-reference note (mechanism now
-  also in Device Assistance; standalone app remains Jonathan's
+  also in Device Assistance; standalone app remains the user's
   manual switch) in both copies.
 
 ### 10. Release mechanics (item 6)
@@ -874,7 +874,7 @@ parent-landed).
   could not read true voice-module state from the report and
   inferred it from command results + foreground reads, which fed
   the 22:39 stale-belief desync (§(i) item 4).
-- Fix (`~/workspace/cloudflare-workers/mode-sync/worker.js`,
+- Fix (`<workspace>/cloudflare-workers/mode-sync/worker.js`,
   backup `worker.js.bak-20261108-pre-voice-passthrough`): the
   sanitizer now passes both booleans through alongside the
   existing fields (`voice_enabled: sbIn.voice_enabled === true`,
@@ -893,14 +893,14 @@ parent-landed).
   received **2026-11-09T04:26:36.067Z** — carried
   `shell_bridge {paired:true, self_test_ok:true, on:true,
   voice_enabled:true, voice_active:true}`. `voice_enabled:true`
-  matches the module Jonathan enabled; `voice_active:true`
+  matches the module the user enabled; `voice_active:true`
   matches the parent-side voice activation in flight at that
   moment (the report's `last` is that very command:
   `cmd-6154e671`, template `voice_mode`, ok, 44 ms). The report
   is now a first-class source of voice state; connector +
   both skill copies updated to say so (gap notes closed).
 
-### 2. VOICE BRIDGE pattern — encoded (Jonathan's design, 23:26 EST; sharpened 23:27 EST)
+### 2. VOICE BRIDGE pattern — encoded (the user's design, 23:26 EST; sharpened 23:27 EST)
 
 - Encoded in the Device Assistance skill's voice section (both
   copies, next to the SPEAK-FIRST rule): voice activation
@@ -919,7 +919,7 @@ parent-landed).
   handling): `voice_mode on` dispatched 23:26:34 EST
   (`cmd-6154e671` — the same command visible in the verified
   report above); bridge message sent to the main chat ~23:28
-  EST (submission 795b8f69). Outcome pending Jonathan's
+  EST (submission 795b8f69). Outcome pending the user's
   confirmation at the time of this writing; the skill entry is
   worded as the standing procedure per his order, with the test
   marked pending.
@@ -939,7 +939,7 @@ The voice module's persisted `voice_active` belief never cleared
 when a session ended on the Muse side. Timeline: the parent's
 23:26 EST fire genuinely started a session (the verified
 04:26:36Z report carried `voice_active:true` for that very
-command, `cmd-6154e671`); Jonathan hung up ~23:27:52; the
+command, `cmd-6154e671`); the user hung up ~23:27:52; the
 parent's 23:28 retest (`cmd-d4197791`) returned `ok:true`,
 "voice_mode=on (already active, no-op)" — voice never activated,
 because the app still believed the dead session was live. Same
@@ -1049,7 +1049,7 @@ Precondition at fire time, independently observed: belief
   the phone's foreground had moved to YouTube, so the Muse
   window was not dumpable at the decisive seconds, and the test
   sessions were being ended externally within ~1-2 min anyway
-  (Jonathan awake on the phone; the parent had run its own
+  (the user awake on the phone; the parent had run its own
   cycles earlier, last at 23:32:44Z — none of the five results
   above shows interference ambiguity: each matches exactly one
   coherent state story). Attribution between the two new
@@ -1071,7 +1071,7 @@ Precondition at fire time, independently observed: belief
 
 ## (l) Galaxy Buds set-verb investigation — the frame was right; the confirmation was wrong (2026-11-13 ~03:16–04:00 EST)
 
-Jonathan approved option (a) — investigate whether the plugin's
+the user approved option (a) — investigate whether the plugin's
 NOISE_CONTROLS frame is wrong or the generic SPP service is
 read-only — after the v1.0.4 status verification (§i follow-on,
 2026-11-13 ~03:01 EST) left `buds noise anc` at `resp_timeout`.

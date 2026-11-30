@@ -81,6 +81,10 @@ public final class ShellAllowlist {
     private static final Pattern SWIPE_MS = Pattern.compile("^\\d{2,4}$");
     private static final Pattern SCREEN_KEY = Pattern.compile(
             "^(back|home|recents|notifications|quick_settings|lock)$");
+    // v1.38 camera snapshot validator: the one optional slot is the
+    // lens facing, a fixed two-word vocabulary.
+    private static final Pattern CAMERA_FACING = Pattern.compile(
+            "^(rear|front)$");
     // STREAM_MUSIC range on this device, proven 2026-11-08 via
     // `cmd media_session volume --stream 3 --get` ("range [0..15]").
     private static final int MEDIA_VOL_MAX = 15;
@@ -315,6 +319,18 @@ public final class ShellAllowlist {
             // Phone profile only; the executor refuses typed on
             // TV/Duo profiles.
             "local_pair_open",
+            // ---- v1.38 camera snapshots ----
+            // Executed by CameraRouter (Camera2, on-device). The
+            // module switch (Store.K_CAMERA_ENABLED) is Jonathan's
+            // alone; while OFF, camera_snap refuses typed
+            // camera_module_disabled. camera_status always answers
+            // (switch + CAMERA permission state, no capture). One
+            // still JPEG per explicit command — no streaming, no
+            // background capture. Gated by the dedicated
+            // checkCamera() validator: the facing slot is a typed
+            // value consumed by CameraRouter, never shell text.
+            "camera_status",   // args: none -> module/permission state
+            "camera_snap",     // args: [rear|front] (default rear) -> one JPEG via the relay
             "duo_debug_on",        // args: none -> plugin: set Duo debug flag
             "duo_debug_off",       // args: none -> plugin: clear Duo debug flag
             "duo_debug_get",       // args: none -> plugin: effective debug state
@@ -434,6 +450,15 @@ public final class ShellAllowlist {
         // meeting-host allowlist.
         if ("link_open".equals(template)) {
             return checkLinkOpen(args);
+        }
+        // v1.38: camera_status / camera_snap are gated by their OWN
+        // validator, before shared hygiene(), in the house pattern of
+        // the dedicated gates above: the facing slot is a typed value
+        // CameraRouter consumes (a Camera2 LENS_FACING choice) and
+        // NEVER becomes shell text. checkCamera() applies the fixed
+        // vocabulary + arity rules that matter here.
+        if ("camera_status".equals(template) || "camera_snap".equals(template)) {
+            return checkCamera(template, args);
         }
         String bad = hygiene(args);
         if (bad != null) return nRefuse(bad);
@@ -622,6 +647,31 @@ public final class ShellAllowlist {
         if (!ok(COORD, v)) return false;
         int n = Integer.parseInt(v);
         return n >= 0 && n <= 1000;
+    }
+
+    /**
+     * The camera gate (v1.38): camera_status takes no args;
+     * camera_snap takes zero or one arg, the lens facing from the
+     * fixed vocabulary {rear, front}, defaulting to rear. The
+     * validated facing rides NativeGate.arg as a typed value.
+     * Anything else (unknown facing, extra args, a status arg) is a
+     * typed refusal. There is deliberately no continuous/streaming
+     * form: one explicit command, one still.
+     */
+    private static NativeGate checkCamera(String template, List<String> args) {
+        if ("camera_status".equals(template)) {
+            if (!args.isEmpty()) return nRefuse("takes no args");
+            return new NativeGate(true, "camera_status", null, null,
+                    new String[0]);
+        }
+        // camera_snap
+        if (args.isEmpty()) {
+            return new NativeGate(true, "camera_snap", null, "rear");
+        }
+        if (args.size() == 1 && ok(CAMERA_FACING, args.get(0))) {
+            return new NativeGate(true, "camera_snap", null, args.get(0));
+        }
+        return nRefuse("needs [rear|front]");
     }
 
     /**

@@ -2,7 +2,7 @@
 
 Status: **BUILT 2026-11-05 (v1.4.0, Route B) — INSTALLED and
 server-side complete 2026-11-08; awaiting only the one-time pairing
-session with Jonathan.** The command channel, loopback executor,
+session with the user.** The command channel, loopback executor,
 pairing flow, and allowlist gate are implemented and the APK is
 built and verified offline (see the build record at the end of this
 doc). Update 2026-11-08 (full record:
@@ -119,12 +119,12 @@ in the toolchain on hand. Three honest routes:
   re-proposed.
 
 **Decision for this run:** Route B, executed in the next run where
-(a) the ADB lane is up (install + verify possible) and (b) Jonathan
+(a) the ADB lane is up (install + verify possible) and (b) the user
 is present for the one-time pairing-code step (below). This run
 ships the design, the allowlist engine + tests, and the Worker
 protocol spec; it does not ship an APK.
 
-## One-time pairing UX (needs Jonathan at the phone, once)
+## One-time pairing UX (needs the user at the phone, once)
 
 1. Install v1.4 (needs the VM ADB lane, or a direct install tap).
 2. In the app: "Pair local shell" → the app shows its pairing screen.
@@ -167,7 +167,7 @@ connect port; the app already discovers it via AdbBridge mDNS.
    record the hashes here before first build.
 3. Extend build.sh (libs stage + guard amendment), bump
    VERSION_CODE 7 / VERSION_NAME 1.4.0, build, install, pair with
-   Jonathan, verify self-test + one real template
+   the user, verify self-test + one real template
    (`standby_set_active` for Tailscale) end-to-end via the Worker.
 4. Only then: GitHub snapshot + Release v1.4.0 (standard bundle),
    and the voicemail-borrow migration (depends on v1.4) unblocks.
@@ -214,7 +214,7 @@ against the renamed sources: 13/13 pass.
 - Phase 2 untouched: arm state still defaults DISARMED.
 - Known executor limit: the classic `shell:` stream carries no exit
   code, so results report ok = stream completed, exit = -1.
-- NOT installed, NOT paired: the pairing UX above is Jonathan's
+- NOT installed, NOT paired: the pairing UX above is the user's
   one-time session. Worker endpoints (checklist step 3's other half)
   still to be deployed server-side.
 - **Superseded 2026-11-08:** installed + endpoints verified live

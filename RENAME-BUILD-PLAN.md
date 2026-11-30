@@ -4,12 +4,12 @@
 uninstalled, or changed on the phone. Canonical sources in this repo
 still carry the old package; the renamed APK below was built in an
 isolated copy (see §6). The swap itself is a daytime job for
-2026-11-05, after the morning alarms have fired, with Jonathan awake
+2026-11-05, after the morning alarms have fired, with the user awake
 and reachable and the ADB lane up.**
 
 Companion documents: `RENAME-PLAN.md` (the staged rename decision and
 sequence — this plan executes its step B), `SKILL.md` (both copies),
-connector doc `~/workspace/custom-connectors/custom.device-assistance/CONNECTOR.md`.
+connector doc `<workspace>/custom-connectors/custom.device-assistance/CONNECTOR.md`.
 
 ---
 
@@ -44,17 +44,17 @@ missing from the dex or the dex references any `androidx` class).
 ## 2. Why this is sequenced, not a file rename
 
 A package rename is a **new Android app identity** (RENAME-PLAN.md,
-Jonathan's 2026-11-03 rule): fresh install; permissions, role
+the user's 2026-11-03 rule): fresh install; permissions, role
 holders, notification access, battery exemption, prefs, and Phase 2
 link state do **not** carry over; app data does not migrate. The old
 and new packages can coexist on the phone, which is what makes a
 verified, reversible swap possible (§7 install-alongside, §9
 rollback). Phase 2 stays **DISARMED** through the whole swap.
 
-**Timing constraint for 2026-11-05:** Jonathan's morning alarms —
+**Timing constraint for 2026-11-05:** the user's morning alarms —
 Vyvanse 05:30 and Wake up 06:30 — are set for tomorrow morning
 through the live phone lanes. **Do not start the swap until both
-have fired** and Jonathan is awake. The old package is not stopped
+have fired** and the user is awake. The old package is not stopped
 or uninstalled until every check in §8 passes.
 
 ---
@@ -135,7 +135,7 @@ blindly.
 Per `RENAME-PLAN.md` step B.2 and §"Explicitly NOT renamed" — wire
 names are a live contract with the mode-sync Worker, not branding:
 
-- **Worker channel:** default base URL `https://jonathancruzate.com/mode-sync`;
+- **Worker channel:** default base URL `https://example.com/mode-sync`;
   `GET {base}/mode-state`; `POST {base}/phone-bridge/report`;
   KV key `phonebridge:report`; report field `device:"phone-bridge"`;
   the `phonebridge` token in server-side consumers.
@@ -171,7 +171,7 @@ names are a live contract with the mode-sync Worker, not branding:
   Device Assistance connector's paired-device catalog / delegated
   lanes (see the connector doc: `alarm.*` are EXISTS-CATALOG), not
   through this APK's identity — the rename cannot revoke them, but
-  §8 still verifies them end-to-end because Jonathan depends on
+  §8 still verifies them end-to-end because the user depends on
   them and they ride the phone/ADB health this app reports.
 
 ---
@@ -179,7 +179,7 @@ names are a live contract with the mode-sync Worker, not branding:
 ## 5. Build command (canonical, at swap time)
 
 ```bash
-cd ~/workspace/muse-device-assistance/app && ./build.sh
+cd <workspace>/muse-device-assistance/app && ./build.sh
 ```
 
 Offline, no network fetches, no Gradle. Expected tail: `app classes: 23`,
@@ -189,7 +189,7 @@ and `Muse-Device-Assistance-1.3.2.apk` with its SHA-256 printed.
 Then read back the identity before touching the phone:
 
 ```bash
-BT=~/workspace/meta-muse-widget/tools/sdk/build-tools/35.0.0
+BT=<workspace>/meta-muse-widget/tools/sdk/build-tools/35.0.0
 $BT/aapt2 dump badging Muse-Device-Assistance-1.3.2.apk | head -5
 # must show: package name='com.jonathancruzate.metamusedeviceassistance'
 #            versionCode='6' versionName='1.3.2'
@@ -235,7 +235,7 @@ itself need not match if zip timestamps differ).
 ## 7. Install / reinstall sequence for 2026-11-05 (daytime)
 
 Preconditions: both morning alarms (Vyvanse 05:30, Wake up 06:30)
-have fired; Jonathan awake and reachable; ADB lane up (diagnose
+have fired; the user awake and reachable; ADB lane up (diagnose
 from the old app's latest Worker report `adb`/`tailscale` objects
 first, per the skill); Phase 2 confirmed DISARMED in the old app.
 
@@ -254,7 +254,7 @@ first, per the skill); Phase 2 confirmed DISARMED in the old app.
    shows versionCode 6 and the launcher shows **Muse Device
    Assistance** next to the still-present **Muse Phone Bridge**.
 4. **Muse's re-grants (ADB lane, automatable — §8 checklist).**
-5. **Jonathan's taps (his alone, never automated):** open **Muse
+5. **the user's taps (his alone, never automated):** open **Muse
    Device Assistance** → enter the Worker base URL + mode-state
    secret in the setup screen (the secret lives only in on-device
    prefs — Muse never extracts, carries, or re-enters it) →
@@ -294,7 +294,7 @@ read-back, not by the grant command's exit code.
       `dumpsys deviceidle whitelist +com.jonathancruzate.metamusedeviceassistance`
       Read-back: `dumpsys deviceidle whitelist` lists it AND the new
       report's `status.battery_unrestricted=true` (Samsung Device
-      Care can still override — Jonathan confirms in UI, §7 step 5).
+      Care can still override — the user confirms in UI, §7 step 5).
 - [ ] `POST_NOTIFICATIONS` runtime grant (Android 13+):
       `adb shell pm grant com.jonathancruzate.metamusedeviceassistance android.permission.POST_NOTIFICATIONS`
       Read-back: `dumpsys package …` shows it granted; the
@@ -310,7 +310,7 @@ read-back, not by the grant command's exit code.
       (§7 step 5); verify `BootReceiver` is in the new package's
       receiver list in the dumpsys output.
 
-**Jonathan's taps only:**
+**the user's taps only:**
 - [ ] Worker base URL + mode-state secret entered in the new app;
       worker settings saved (secret never leaves the phone).
 - [ ] **Start bridge** pressed; foreground notification shows
@@ -357,7 +357,7 @@ Bridge / mode truth (the app's own surfaces):
       one `Sync now` manual report posted successfully (HTTP 200 in
       the UI's last-report code).
 
-Live lanes Jonathan depends on (via the Device Assistance
+Live lanes the user depends on (via the Device Assistance
 connector / paired-device catalog — verified because they are his
 morning-critical lanes, even though they are not this APK's code):
 - [ ] `alarm.set` a test alarm a few minutes out, `alarm.list`
@@ -395,7 +395,7 @@ old package is never touched first:
   is kept installable in `app/` and must not be deleted until the
   new package has run clean through at least one full day/night
   cycle. Its grants were removed by its uninstall, so re-run the
-  §8 grants for the **old** package and have Jonathan re-enter the
+  §8 grants for the **old** package and have the user re-enter the
   Worker secret + Start bridge — the same fresh-identity cost,
   which is why cutover waits for the full §9 pass.
 - Phase 2 needs no rollback step: it was never armed or linked in
@@ -406,19 +406,19 @@ old package is never touched first:
 ## 11. Surfaces to update AT SWAP TIME (not tonight — noted per prep scope)
 
 In the same handling as the verified cutover, and only then:
-- `SKILL.md` — **both copies** (`~/workspace/muse-device-assistance/SKILL.md`
-  and `~/workspace/custom-skills/local-muse-device-assistance/SKILL.md`,
+- `SKILL.md` — **both copies** (`<workspace>/muse-device-assistance/SKILL.md`
+  and `<workspace>/custom-skills/local-muse-device-assistance/SKILL.md`,
   byte-identical): Identity section package/label, the `pm grant`
   example, the source-map path
   (`app/src/com/jonathancruzate/metamusedeviceassistance/`), and the
   rename-status paragraphs.
-- Connector doc `~/workspace/custom-connectors/custom.device-assistance/CONNECTOR.md`:
+- Connector doc `<workspace>/custom-connectors/custom.device-assistance/CONNECTOR.md`:
   the "label still Muse Phone Bridge" staging notes.
 - `RENAME-PLAN.md`: mark step B executed with the build/verification
   evidence; staged step A (GitHub repo rename
   `muse-phone-bridge` → `muse-device-assistance`) remains
-  Jonathan's one manual step and is independent of this swap.
-- `~/workspace/phone-toolkit/` audit baselines and the cron bodies
+  the user's one manual step and is independent of this swap.
+- `<workspace>/phone-toolkit/` audit baselines and the cron bodies
   that name the app (nightly-automations-review §13 census;
   adb-tooling-backlog build run item 3) — per RENAME-PLAN.md step C,
   they flip when the renamed APK ships, not before.
@@ -432,8 +432,8 @@ In the same handling as the verified cutover, and only then:
 ## Blockers / open items for tomorrow
 
 - None for the build: the renamed APK exists and is verified (§6).
-- Swap requires Jonathan awake (secret entry + Start bridge +
+- Swap requires the user awake (secret entry + Start bridge +
   battery confirmation are his taps) and both morning alarms fired
   — it cannot be done unattended or overnight.
-- GitHub repo rename (staged step A) is Jonathan's manual step;
+- GitHub repo rename (staged step A) is the user's manual step;
   it does not block the APK swap.

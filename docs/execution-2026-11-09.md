@@ -25,10 +25,10 @@ from this VM, so the dossier leaned "PiP unlikely"). Two owner
 corrections then superseded the dossier's lean and reshaped the
 sequence:
 
-- **Correction (Jonathan, 2026-11-09 23:40 EST):** "The app always
+- **Correction (the user, 2026-11-09 23:40 EST):** "The app always
   goes into PiP if voice mode is on" — aura's voice session DOES
   auto-PiP on user-leave. Ground truth from the device owner.
-- **Refinement (Jonathan, 2026-11-09 23:41 EST):** his choreography —
+- **Refinement (the user, 2026-11-09 23:41 EST):** his choreography —
   "Open app, turn on voice mode, and go back to the last app that was
   open in the recents" — so the session floats over the app he was
   using instead of dumping him on the launcher.
@@ -128,14 +128,14 @@ over the forwarded endpoint and the read-backs below.
 
 **Built-not-yet-live-verified.** The PiP confirmation sequence has
 never run on the phone. Live verification is the joint trial with
-Jonathan present (runs separately): self-activate a session and
+the user present (runs separately): self-activate a session and
 read the BridgeLog branch lines (`PiP return:` / `PiP verify:` /
 any `PiP fallback:`) plus his visual confirmation that the session
 floats over the app he was using.
 
 ### 7. Install retry — 2026-11-10 ~05:04–05:20 UTC (00:04–00:20 EST), STILL BLOCKED
 
-Retried at Jonathan's "Try again" (run-supervisor
+Retried at the user's "Try again" (run-supervisor
 `da-v1100-install-retry`). The premise that the KV window had reset
 did not hold for the Worker store, and the app has still not taken
 its first relay cycle:
@@ -174,7 +174,7 @@ skill v1.10.0 bullets stay at NOT YET INSTALLED.
 
 ### 8. Post-wake install attempt — 2026-11-10 ~05:23–05:30 UTC (00:23–00:30 EST), NOT WOKEN
 
-Jonathan opened the app on the phone at ~00:22 EST (05:22Z) at the
+the user opened the app on the phone at ~00:22 EST (05:22Z) at the
 parent's request, specifically to wake it into its first relay cycle
 (run-supervisor `da-v1100-install-postwake`). The wake did NOT land
 on the relay:
@@ -202,7 +202,7 @@ read-backs.
 
 ### 9. Push-500 diagnosis + serverless redesign — 2026-11-10 ~05:35–05:50 UTC (00:35–00:50 EST)
 
-Run-supervisor `da-push500-diagnosis`. Jonathan's screenshot (00:31:14–17
+Run-supervisor `da-push500-diagnosis`. the user's screenshot (00:31:14–17
 EST) showed the app's BridgeLog flooded with
 `[PUSH] phone-notify push FAILED -> HTTP 500 (queued for retry)`
 (+ dialer/calendar), many per second.
@@ -223,7 +223,7 @@ EST) showed the app's BridgeLog flooded with
   self-package drop + commit-on-change; the cut record's post-deploy
   A/B matches its behavior exactly). It prevents recurrence; it cannot
   refund 2026-11-10. Only cure for the Worker lane is the
-  **2026-11-11 00:00 UTC** cap reset — and per Jonathan's steering the
+  **2026-11-11 00:00 UTC** cap reset — and per the user's steering the
   Worker is being exited, not rehabilitated.
 - Mode-state GETs (read-only) still succeed and still carry the
   transport directive — reads were never the problem.
@@ -241,14 +241,14 @@ must be https, or a future build must carry a scoped cleartext
 exception.
 
 **Endpoint-home reconciliation:** the cutover record put the relay on
-the Hetzner box; Jonathan's decision (2026-11-10 00:33 EST) was that
+the Hetzner box; the user's decision (2026-11-10 00:33 EST) was that
 the home is **this VM**. Assessed: this VM has no tailnet interface
 (lo + NAT host0 only) and its tailnet tunnel accepts no inbound
 connections — the phone can never dial it, so a VM-hosted endpoint is
 not viable as a phone target. The 00:35 EST redesign order then
 superseded endpoint relocation entirely.
 
-**Redesign (Jonathan 2026-11-10 00:35 EST — "pushed directly to the
+**Redesign (the user 2026-11-10 00:35 EST — "pushed directly to the
 Muse app on the phone, no server required"):** full design at
 `docs/direct-to-muse-app-design-2026-11-10.md`. Summary: notifications
 (and read-side texts/calls/calendar) retire onto the Muse Android
@@ -273,7 +273,7 @@ one Worker-side change that could help — re-pointing the directive —
 is moot for http bases under the cleartext proof, and the design
 supersedes it). No fresh report landed anywhere during this run
 (Worker frozen 00:32:34.940Z; relay seed; relay probes still pending).
-**Unblocks, fastest first:** (1) Jonathan flips DA's Notifications
+**Unblocks, fastest first:** (1) the user flips DA's Notifications
 channel off in-app → the flood/cap class dies immediately;
 (2) 2026-11-11 00:00 UTC reset → the current build resumes reporting
 to the Worker (still cannot switch to an http base); (3) the design's
@@ -282,7 +282,7 @@ for good, then the v1.10.0 install lane heals off the fresh report.
 
 ## §10 — v1.11.0 built under the corrected spec (2026-11-10)
 
-**Job 1 — toggle verified:** after Jonathan turned DA's Notifications
+**Job 1 — toggle verified:** after the user turned DA's Notifications
 channel OFF (05:40Z), Worker device-push queues read twice were
 byte-identical (notify 500 @ max 2026-11-10T00:38:14.649Z; dialer 6;
 calendar 1) — the flood's observable footprint stopped. KV writes stay
@@ -296,7 +296,7 @@ phone-notify-drain was deleted that day) last ledgered any DA item
 pending_replies' newest item is 2026-11-09T15:05:56Z from the deleted
 drain; the Muse pairing catalog is pull-based and feeds no
 notification ledger. No DA-independent event-driven notification
-stream exists tonight — Jonathan's premise held, and the build
+stream exists tonight — the user's premise held, and the build
 branch changed accordingly (channels KEPT).
 
 **Build:** agy was ordered and attempted — frontier ladder exhausted,
@@ -343,7 +343,7 @@ v1.11.0 install still waits on a live channel to the phone).
 
 ## §12 — v1.11.0 manual install: verification attempted, UNVERIFIED (2026-11-10)
 
-Jonathan installed the v1.11.0 APK by hand (~01:53 EST) and asked
+the user installed the v1.11.0 APK by hand (~01:53 EST) and asked
 for a check. Verdict: **(c) UNVERIFIED** — no evidence channel
 shows the new version running yet, and none shows it failed,
 either. What was read, ~01:56–02:06 EST:
@@ -388,7 +388,7 @@ either. What was read, ~01:56–02:06 EST:
 
 ## §12 — Device Assistance surface exposed as muse-mcp tools (2026-11-10)
 
-Jonathan redirected the "connector API" task (01:50 EST): no
+the user redirected the "connector API" task (01:50 EST): no
 bespoke connector CLI — reuse muse-mcp. Five tools added to the
 muse-mcp Worker (v1.0.0 → v1.1.0) in its existing pattern (TOOLS
 array + callTool dispatch, muse_* naming): `muse_device_report`,
@@ -436,7 +436,7 @@ muse-mcp tools" section; both DA skill copies carry the same note.
 
 ## §13 — v1.11.0 install verification RETRY — 2026-11-10 ~02:04–02:10 EST, STILL UNVERIFIED
 
-Retry at Jonathan's "Try again" (02:02 EST; run-supervisor
+Retry at the user's "Try again" (02:02 EST; run-supervisor
 `da-v1110-install-verify-retry`), minutes after §12's UNVERIFIED
 verdict, with his phone awake and in hand (his message came from
 the Android app at Astoria). Verdict: **(c) STILL UNVERIFIED** —
@@ -466,7 +466,7 @@ the relay stayed dark across the whole window:
 
 ## §14 — v1.11.0 install VERIFIED by screenshot log signature + directive-miss diagnosis — 2026-11-10 ~02:11–02:25 EST
 
-Jonathan supplied the missing evidence himself: a screenshot of
+the user supplied the missing evidence himself: a screenshot of
 the app foreground on his S24+ (02:11:49 EST) showing the
 on-device BridgeLog. Verdict: **(a′) INSTALLED AND RUNNING —
 verified by log signature** (run-supervisor
@@ -545,7 +545,7 @@ Phase 2 untouched throughout.
 
 ## §15 — Endpoint home corrected to the VM (design + stage 1 built) — 2026-11-10 ~02:30 EST
 
-Jonathan re-asserted the original agreement (2026-11-09 17:30
+the user re-asserted the original agreement (2026-11-09 17:30
 EST; his correction 2026-11-10 02:22 EST): the phone endpoint
 lives **on this VM**, reached via Home Link, Cloudflare out. The
 box relay was interim. (A predecessor run on this brief reported
@@ -573,7 +573,7 @@ artifacts verified present.)
   absence on the Worker stranded the directive); mode-desired
   → 200; report → 404 "no report yet" (expected, no phone has
   written here yet).
-- **muse-mcp consolidation (Jonathan 02:24–02:26 EST):**
+- **muse-mcp consolidation (the user 02:24–02:26 EST):**
   verified from live state — Spark's MCP queue-check schedule
   has been paused since 2026-11-03, last MCP-queue completion
   Oct 11–12, `mcp-queue.py tasks` reads `[]` tonight, and the
@@ -597,7 +597,7 @@ artifacts verified present.)
 
 ## §16 — v1.12.0 built: directive gate fix + scoped cleartext + Health channel removed — 2026-11-10 ~03:20 EST
 
-Jonathan (03:08 EST): "now let's update device Assistance too
+the user (03:08 EST): "now let's update device Assistance too
 right? And then finish our pip work" + (03:11 EST) "Also remove
 health connect, we agreed we don't need it." Built on Muse (agy
 quota still exhausted; re-selection per model routing).
@@ -641,7 +641,7 @@ pairing, Phase 2 DISARMED. Record: docs/v1.12-build-report.md.
 
 ## §17 — muse-mcp retired; device tools folded into the VM endpoint — 2026-11-10 ~03:30 EST
 
-Jonathan (03:08 EST): "And retire the mcp, we don't need it."
+the user (03:08 EST): "And retire the mcp, we don't need it."
 Audit first (live state): Spark's MCP leg DORMANT (queue-check
 schedule paused 2026-11-03; email canonical + Sheets return lane
 standing; `mcp-queue.py tasks` read live = []; last MCP
@@ -666,7 +666,7 @@ channel id removed from server.js.
 
 TAKEDOWN (cf.py API lane): Worker script `muse-mcp` DELETED
 (post-delete settings GET → 404); its 4 routes on
-jonathancruzate.com DELETED (`mcp*`, `oauth/*`,
+example.com DELETED (`mcp*`, `oauth/*`,
 `.well-known/oauth-*`, `.well-known/openid-configuration*`;
 read-back: zero routes remain; /mcp now falls through to the
 site origin). The `agent-card.json` → `muse-a2a` route was NOT
@@ -676,7 +676,7 @@ the folder's code/docs as record, Spark's email + Sheets lanes,
 the `spark-sheet-poll` hook (its commit target becomes the VM
 store as a later stage item, per the design doc).
 
-Records: `~/workspace/cloudflare-workers/muse-mcp/RETIREMENT-2026-11-10.md`
+Records: `<workspace>/cloudflare-workers/muse-mcp/RETIREMENT-2026-11-10.md`
 (full audit table); DA connector + DA skill muse-mcp sections
 marked retired with the CLI pointer; `local-gemini-spark` skill
 retirement note; `custom.cloudflare` connector inventory entry
@@ -685,7 +685,7 @@ retired. Phase 2 untouched throughout.
 
 ## §18 — v1.12.0 install verified live; Worker report read-back lags (KV read consistency) — 2026-11-11 ~01:00 EST
 
-Jonathan installed v1.12.0 and opened the app on request. His two
+the user installed v1.12.0 and opened the app on request. His two
 screenshots (00:50–00:59 EST) are the primary evidence:
 - Push channels live: phone-notify pushes "local ok; tailnet bridge
   mirrored" repeatedly; calendar observer fired → 50 items mirrored;
@@ -726,7 +726,7 @@ Server-side state (this VM, via the proxied Worker API):
 
 ## §19 — The Worker command/report lanes are NOT being polled by the phone (2026-11-11 ~01:12 EST)
 
-Decisive separation test. While Jonathan's screenshots prove the
+Decisive separation test. While the user's screenshots prove the
 v1.12 app cycles (60 s) and pushes fine against SOME base, a
 `battery` command enqueued on the WORKER at 06:06:58Z stayed
 `pending` through six status polls over ~2.5 min (never delivered),
@@ -755,7 +755,7 @@ Consequences:
   actual base), which needs a working box lane: restore box SSH
   egress or find the relay secret's VM-side copy.
 - Open question for the app-log: BridgeLog TRANSPORT lines are the
-  only on-device proof of when/if the switch happened; Jonathan
+  only on-device proof of when/if the switch happened; the user
   reported no TRANSPORT line in the visible window (the log view
   shows the latest 40 entries; a switch line from an earlier cycle
   would have scrolled out).
@@ -763,9 +763,9 @@ Consequences:
 ## §20 — BREAKTHROUGH: the relay IS readable from this VM; the phone IS on the relay; v1.12 confirmed server-side (2026-11-11 ~01:13 EST)
 
 The "unreachable box" was a lane error, not an outage. Working lane,
-end to end from this VM: `python3 ~/workspace/bin/tailnet-forward.py
+end to end from this VM: `python3 <workspace>/bin/tailnet-forward.py
 18792 100.85.53.70:8792`, then HTTP to 127.0.0.1:18792 with the
-relay secret from `~/workspace/goals/manage-my-smart-home/
+relay secret from `<workspace>/goals/manage-my-smart-home/
 hidden_files/device-relay-token.txt` (64 chars; the Worker's
 TRANSPORT_SECRET in tonight's mode-state read matches its tail —
 the file IS the relay token; earlier 403s used the VM endpoint's
@@ -807,7 +807,7 @@ Sequence as executed: relay enqueue `voice_mode on`
 was phrased as an agent instruction ("[Voice activation — Device
 Assistance] … Speak first…"), not as a user-role message.
 
-Jonathan's correction (01:18 EST), the operative spec:
+the user's correction (01:18 EST), the operative spec:
 1. WAIT a few seconds after firing activation before priming —
    the session UI has to exist before the loop can pick the
    message up.
@@ -828,8 +828,8 @@ the prime missed. Retry in this chat's window per his direction.
 
 Attempts 2 (this chat, cmd-caab6bdb, dispatched ok) repeated
 attempt 1's error in a second form: the prime went via
-`chat.send_message` in Jonathan's voice — still an agent
-instruction, still invisible to the voice loop. Jonathan's
+`chat.send_message` in the user's voice — still an agent
+instruction, still invisible to the voice loop. the user's
 correction (01:20 EST): "you have to send a message as the user,
 not yourself, using accessibility service."
 
@@ -841,8 +841,8 @@ genuine USER-turn message. The mechanism is the Device
 Assistance accessibility service on the phone: it can act on the
 Muse app's UI (it already taps the voice button there) — the
 bridge text is typed into the main conversation's composer and
-sent as Jonathan. chat.send_message in ANY voice (assistant's or
-imitation-Jonathan) does not satisfy this; three failed
+sent as the user. chat.send_message in ANY voice (assistant's or
+imitation-the user) does not satisfy this; three failed
 submissions from 2026-11-08 (795b8f69, 5415c330, 884f25af) plus
 tonight's two (81bf2998 — right chat, wrong timing + form;
 30b4b633 — right words, wrong delivery) are the evidence set.
@@ -860,7 +860,7 @@ the speak-first half of the trial stays blocked on it.
 
 ## §23 — v1.14.0 BUILT: the voice_bridge command (2026-11-11 01:38 EST)
 
-Jonathan approved the build (01:22 EST "Yes", 01:29 "Proceed")
+the user approved the build (01:22 EST "Yes", 01:29 "Proceed")
 after §22 established that chat-side primes can never reach a
 voice session in ANY delivery form Muse controls directly.
 v1.14.0 / versionCode 23, built on the v1.13 source tree (so it
@@ -896,7 +896,7 @@ libs packaged, signer cert SHA-256
 (byte-identical to the family cert / v1.12.0). APK
 app/Muse-Device-Assistance-1.14.0.apk, 6,101,157 bytes,
 SHA-256 6f777e3f3aa10d63b2deed226f0ded9c4be02624812922d98b90d16cc611f1ea.
-NOT YET INSTALLED; the phone still runs v1.12.0. Next: Jonathan
+NOT YET INSTALLED; the phone still runs v1.12.0. Next: the user
 installs in place (same cert — pairing + grants survive), then
 the joint voice trial rerun with the corrected sequence:
 fire voice_mode on -> wait a few seconds -> fire voice_bridge
@@ -905,11 +905,11 @@ with the prime -> main chat speaks first -> PiP check.
 ## §24 — Correction to §23's closing note (2026-11-11 01:53 EST)
 
 §23's "next" paragraph claimed the phone still runs v1.12.0 —
-WRONG. Jonathan installed v1.14.0 in place at ~01:50 EST
+WRONG. the user installed v1.14.0 in place at ~01:50 EST
 ("Done, test it"). A fresh relay report read at 06:38:06Z —
 fifteen minutes BEFORE the install — showed voice_enabled
 true / voice_active false, so the report alone could not prove
-the new build; the proof is Jonathan's install confirmation
+the new build; the proof is the user's install confirmation
 plus the relay command channel's acceptance of the new
 template (a v1.12 phone would refuse voice_bridge as an
 unknown native template).
@@ -922,14 +922,14 @@ the BOX relay's store (its BASE_DIR is the box's ~/device-relay),
 which this VM cannot inspect — the command id 404s there, which
 is expected if the id never existed on that store and proves
 nothing either way about delivery. Delivery confirmation rests
-on Jonathan's on-screen observation. Honest close: whether the
+on the user's on-screen observation. Honest close: whether the
 session started, whether the bridge text landed in the main
 chat, and whether PiP floated are all awaiting his report;
 nothing in this section claims them.
 
 ## §25 — v1.14.1: PiP return lands on One Hand Operation + — root cause + fix (2026-11-11 ~02:50 EST report; fix built same night)
 
-Jonathan's report (live voice call, ~02:50 EST): after a
+the user's report (live voice call, ~02:50 EST): after a
 self-activated voice session, the PiP return step lands him in
 "One Hand Plus" (Samsung One Hand Operation +, the Good Lock
 gesture utility) instead of the app he was using. Intended flow
@@ -1021,7 +1021,7 @@ v1.5.2 reconciler, the v1.14 bridge hunt, pairing, Phase 2.
 - Build: PENDING at this writing (see the build line appended
   below when build.sh completes).
 - Deploy: STAGED, deliberately not installed from this lane.
-  Jonathan is in a live voice session on the phone right now
+  the user is in a live voice session on the phone right now
   and the app's ADB/install lane from this VM is down (VM
   endpoint service not running; §19–§24) — his established
   pattern for these builds is installing in place himself
@@ -1051,11 +1051,11 @@ v1.5.2 reconciler, the v1.14 bridge hunt, pairing, Phase 2.
   — family cert, unchanged, so the in-place install preserves
   pairing + grants.
 - Deploy: STAGED (see §25 deploy note above). Awaiting
-  Jonathan's in-place install + the joint-trial verification.
+  the user's in-place install + the joint-trial verification.
 
 ## §26 — Worker phone-bridge lane DELETED as a callable path; the "two lanes" confusion root-caused (2026-11-11 ~03:01–03:20 EST)
 
-Jonathan's question ("Should we delete the old lane so you don't get
+the user's question ("Should we delete the old lane so you don't get
 confused again") after the joint-test fire went wrong. Findings, all
 read-back verified:
 
@@ -1066,7 +1066,7 @@ read-back verified:
    03:01:26.945 EST on the box, and the relay's merged
    `/phone-bridge/command-status` view lists it. The script has
    defaulted to the relay since the 2026-11-09 transport cut; the
-   "Worker copy will never be fetched" statement made to Jonathan
+   "Worker copy will never be fetched" statement made to the user
    at 03:05 EST was **wrong** and is corrected here and in chat.
    (Local mirror residue: `relay-vm/store/` files dated Nov 9 are a
    synced copy of the box store, not a separate live store.)
@@ -1117,16 +1117,16 @@ read-back verified:
 
 ## §27 — Relay args cap found: voice_bridge primes must be CHUNKED (2026-11-11 ~04:39 EST)
 
-Live trial rerun at Jonathan's direction ("send a message to yourself as me, try it right now" / "Then retry the test"):
+Live trial rerun at the user's direction ("send a message to yourself as me, try it right now" / "Then retry the test"):
 
 - Previous activation re-checked: voice_mode on cmd-d25b8f16 (enqueued 09:32:44Z) delivered 09:33:12Z, result ok "voice_mode=on dispatched". Pending queue empty.
 - First voice_bridge fire this run (cmd-545151a3) sent the prime as ~60 word-args: the command record came back with only 16 args / 99 chars and the app acked "voice_bridge queued (99 chars)". Root cause, code-verified in the relay copy on this VM (`relay/server.js`): `CMD_MAX_ARGS = 16`, args sliced to 16, each capped 256 chars. Word-per-arg primes are therefore silently truncated at 16 words — this also explains the truncated bridge arrival in the earlier §23-era trial.
 - Correct form (verified live): pack the prime into a few quoted phrase args (<=16 args, each <=256 chars, no apostrophes/quotes/backticks — the app gate bans those characters). Second fire (cmd-4aaf40f2): 4 phrase args, delivered 09:40:11Z, ack "voice_bridge queued (553 chars)" — the full prime queued.
-- Return-target verification this run is INCONCLUSIVE so far: a screen_foreground probe (cmd-bcbb4dca, done 09:41:11Z) read `mCurrentFocus=NotificationShade` — Jonathan had the shade down, which overlays any app, so it proves neither Reddit nor One Hand Operation +. Landing evidence still owed: the bridge messages appearing in the main chat as genuine user turns (the hunt's send evidence) and Jonathan's own report of where he is / lands.
+- Return-target verification this run is INCONCLUSIVE so far: a screen_foreground probe (cmd-bcbb4dca, done 09:41:11Z) read `mCurrentFocus=NotificationShade` — the user had the shade down, which overlays any app, so it proves neither Reddit nor One Hand Operation +. Landing evidence still owed: the bridge messages appearing in the main chat as genuine user turns (the hunt's send evidence) and the user's own report of where he is / lands.
 
 ## §28 — THE PROVEN WORKFLOW: voice on → bridge → previous app, live-verified end to end (2026-11-11 12:09–12:11 EST)
 
-Jonathan's direction in side chat f4b72e3d: "you have to do a sequence of events, voice mode on first then message then back to the previous app, one more try" — after two same-morning runs in that chat broke the sequence (run 1: bridge fired after the session had already ended; the §27-era runs: word-per-arg primes truncated at the relay's 16-arg cap).
+the user's direction in side chat f4b72e3d: "you have to do a sequence of events, voice mode on first then message then back to the previous app, one more try" — after two same-morning runs in that chat broke the sequence (run 1: bridge fired after the session had already ended; the §27-era runs: word-per-arg primes truncated at the relay's 16-arg cap).
 
 The run, all commands singly via the box relay (`phone-bridge-cmd.sh`), preconditions verified first (fresh report, `voice_enabled:true`, `voice_active:false`, queue empty):
 
@@ -1134,13 +1134,13 @@ The run, all commands singly via the box relay (`phone-bridge-cmd.sh`), precondi
 - ~10 s wait for the session UI to connect (the PiP return step — relaunch of the recorded foreground app, HOME fallback — runs inside this window).
 - `voice_bridge` — cmd-4c6fd0ab-ed54-4ed3-a243-8ec185ea092d, enqueued 17:10:12.740Z, done, ok, "voice_bridge queued (78 chars)". Prime: 15 words, word-per-arg (inside the §27 cap): "Voice bridge test. Voice mode is on. This was typed as me. Speak first please."
 - `screen_foreground` probe after the sequence — cmd-9e6a12d1, done 17:10:52Z: `com.facebook.aura/...AuraWidgetLaunchActivity` (the bridge hunt's launch window; per the workflow note, this neither proves nor disproves the PiP landing).
-- **Jonathan's verdict, 12:11 EST: "It worked, perfect."** The full sequence — Muse starts voice, the message lands as him into the live session, back to the previous app — is verified end to end by the device owner.
+- **the user's verdict, 12:11 EST: "It worked, perfect."** The full sequence — Muse starts voice, the message lands as him into the live session, back to the previous app — is verified end to end by the device owner.
 
-Encoded the same handling, at his order ("update the device Assistance skill with this exact workflow that works, all our automations, instructions, etc — and upstream"): the PROVEN WORKFLOW block in SKILL.md (all three copies byte-identical: project, installed `local-muse-device-assistance`, `github-export/`), the voice-channel checklist in the `custom.device-assistance` connector doc (steps 3–7 rewritten to the sequence), the MEMORY.md voice-bridge standing rule, and the daily log. Automations sweep: no cron or hook body references voice activation (checked `~/workspace/cron.d`, `~/workspace/system-cron.d`, goal crons, `~/hooks/scripts`) — automations reach this path only through the skills, which now carry it. SKILL.md upstreamed to `jonathancruzate/muse-device-assistance` in the same handling (read-back verified; commit recorded in the snapshot-sync log).
+Encoded the same handling, at his order ("update the device Assistance skill with this exact workflow that works, all our automations, instructions, etc — and upstream"): the PROVEN WORKFLOW block in SKILL.md (all three copies byte-identical: project, installed `local-muse-device-assistance`, `github-export/`), the voice-channel checklist in the `custom.device-assistance` connector doc (steps 3–7 rewritten to the sequence), the MEMORY.md voice-bridge standing rule, and the daily log. Automations sweep: no cron or hook body references voice activation (checked `<workspace>/cron.d`, `<workspace>/system-cron.d`, goal crons, `~/hooks/scripts`) — automations reach this path only through the skills, which now carry it. SKILL.md upstreamed to `jonathancruzate/muse-device-assistance` in the same handling (read-back verified; commit recorded in the snapshot-sync log).
 
 ## §29 — voice_call: the combined fire, the payload protocol, the unlock gate (2026-11-11 → 2026-11-13)
 
-Jonathan's design orders (2026-11-11 12:16–12:19 EST): combine voice mode and the bridge into ONE fire ("so you just have to fire once"); the semantic part moves BEFORE the fire into a mutating `~/workspace/voice_context.md` — "you write the context about what you want to let me know about in the voice context file" — and the session stays quiet until it reads the context, then speaks first.
+the user's design orders (2026-11-11 12:16–12:19 EST): combine voice mode and the bridge into ONE fire ("so you just have to fire once"); the semantic part moves BEFORE the fire into a mutating `<workspace>/voice_context.md` — "you write the context about what you want to let me know about in the voice context file" — and the session stays quiet until it reads the context, then speaks first.
 
 **Built:** native template `voice_call` (no args) → `VoiceBridge.executeCombined`. If a session is observably live, marker only; else queue the fixed marker ("This was fired by voice mode. Stay quiet until you read the voice context, then speak first."), arm `combinedCallPending`, launch voice; the PiP return is deferred until the marker hunt resolves (50 s watchdog backstop). Nine live attempts (2026-11-11 19:45 → 2026-11-12 00:09 EST) bought the refinements, each traced to a named cause:
 
@@ -1150,6 +1150,6 @@ Jonathan's design orders (2026-11-11 12:16–12:19 EST): combine voice mode and 
 - **Payload protocol v2** — attempt 6 (2026-11-11 20:58 EST) proved the file-only channel unreliable: the session's two reads of `voice_context.md` tripped the runtime's prompt-injection safety check and it refused to speak from the file (his words: "voice context got blocked by my stupid safety check"). The session itself proposed the fix: the payload ALSO goes into the main chat as a normal message before firing ("What's written in the chat between us, I can use"). Firing side now: file (audit/backup) + in-chat payload, then one fire.
 - **v1.19.0 (vc30)** — locked-screen gate (his order 2026-11-12 00:14 EST, after attempt 9 failed on a locked screen): `UnlockActivity` trampoline (show-when-locked, turn-screen-on) wakes + `requestDismissKeyguard`, polls `isKeyguardLocked()` every 500 ms up to 15 s; still locked → loud BridgeLog failure + unwind (automation never touches credentials). `weUnlockedPhone` → the sequence re-locks at its end (`maybeRelock` at every PiP resolution point). The combined watchdog re-arms while an unlock is in flight. The same gate shipped in Muse Voice Mode Shortcut v1.8.0 (vc10) the same night.
 
-**Live verification (2026-11-13):** v1.19's code shipped inside the v1.20/v1.21 builds of the Launcher Pack push (installed 2026-11-13 ~01:15–01:32 EST; tree-verified). Retest ordered by Jonathan 02:21 EST ("install the latest version over adb and run a test" — latest was already installed; the ADB detour was dropped at his correction, "you have the device assistant app"). Payload staged (file + main-chat message), phone locked by Jonathan 03:07 EST, one `voice_call` fired 03:08 (cmd-0f745aee). The sleeping phone's app picked it up on its cycle at 03:12:07 EST (~4 min pending — pickup latency on a sleeping phone, now documented as normal) and executed ok. **Jonathan's verdict, 03:21 EST: "it worked"** — unlock, speak-first payload, float-back, re-lock all landed.
+**Live verification (2026-11-13):** v1.19's code shipped inside the v1.20/v1.21 builds of the Launcher Pack push (installed 2026-11-13 ~01:15–01:32 EST; tree-verified). Retest ordered by the user 02:21 EST ("install the latest version over adb and run a test" — latest was already installed; the ADB detour was dropped at his correction, "you have the device assistant app"). Payload staged (file + main-chat message), phone locked by the user 03:07 EST, one `voice_call` fired 03:08 (cmd-0f745aee). The sleeping phone's app picked it up on its cycle at 03:12:07 EST (~4 min pending — pickup latency on a sleeping phone, now documented as normal) and executed ok. **the user's verdict, 03:21 EST: "it worked"** — unlock, speak-first payload, float-back, re-lock all landed.
 
 **Routing replacement (his order, same message, 2026-11-13 03:21 EST):** "replace our macrodroid voice with this instead... use broadcast on home speakers only if im home and if my phone is offline." Findings on why voice went unused: the Oct 29 broadcast staging gate drifted into broadcasts never firing (recorded in the broadcast skill's own history); the Nov 6/Nov 12 fixes unblocked the gate, but the routing canon (`notification-routing.md`, phone-automations) still named broadcast-first-at-home and MacroDroid speak as the channels, while the DA voice path's discretion grant lived only in the DA skill — so in practice everything defaulted to chat. Fixes applied in the same handling: `notification-routing.md` rewritten (voice_call primary everywhere except work/asleep; broadcast ONLY home + phone offline; MacroDroid speak retired); broadcast skill conditions gain the phone-offline hard condition (welcome-home flagged as pending his word under the new rule); phone-automations' two live routing statements replaced (its spoken-announcements section was already bannered superseded); `morning-briefing.py`'s broadcast-failure fallback no longer fires `?do=speak` — it queues a schema-matched voice_call request in the push-urgent inbox for the agent lane; DA skill gains the VOICE CALL section (all 3 copies byte-identical) and the connector checklist now leads with the single fire.

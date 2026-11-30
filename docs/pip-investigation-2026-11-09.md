@@ -1,13 +1,13 @@
 # Voice-mode PiP investigation — can Muse voice mode start in picture-in-picture?
 
 - **Date:** 2026-11-09 (investigation run `voice-pip-rea-investigation`, subagent session c81bdc27)
-- **Question (Jonathan):** when we self-activate Muse voice mode, can the session go straight into the floating mini window (PiP) instead of the full-screen voice UI — and by which mechanism?
+- **Question (the user):** when we self-activate Muse voice mode, can the session go straight into the floating mini window (PiP) instead of the full-screen voice UI — and by which mechanism?
 - **Scope honored:** investigation only. No app code modified, no device commands fired, no phone contact.
-- **Tools used:** REA skill guidance (`~/workspace/custom-skills/local-rea/SKILL.md`), our own sources, APKMirror/Wayback, GitHub connector (repos read, not cited from memory).
+- **Tools used:** REA skill guidance (`<workspace>/custom-skills/local-rea/SKILL.md`), our own sources, APKMirror/Wayback, GitHub connector (repos read, not cited from memory).
 
 ## APK acquisition record (REA audit target)
 
-Per Jonathan's 2026-10-19 rule (APKMirror preferred, record source + version + SHA-256):
+Per the user's 2026-10-19 rule (APKMirror preferred, record source + version + SHA-256):
 
 | Item | Result |
 |---|---|
@@ -21,7 +21,7 @@ Per Jonathan's 2026-10-19 rule (APKMirror preferred, record source + version + S
 
 ## How the voice hunt works today (our sources, verified by reading)
 
-- `~/workspace/muse-device-assistance/app/src/com/jonathancruzate/metamusedeviceassistance/VoiceAccessibilityService.java` (the shortcut app's service is the same design):
+- `<workspace>/muse-device-assistance/app/src/com/jonathancruzate/metamusedeviceassistance/VoiceAccessibilityService.java` (the shortcut app's service is the same design):
   - START: `ACTION_ASSIST` opens Muse; the service taps the voice button — view-ids `hatch_voice_button` / `voice_button` / `voice_call_button` / `start_voice_button`, then exact labels "Voice call" / "Start voice call" / "Voice mode" / "Voice" / "Talk"; ~9 s of retries.
   - END: ids `end_voice_button` / `end_call_button` / `voice_end_call`, labels "End call" / "End voice call" / "Hang up" / "Leave call" / "End"; fallback chain `GLOBAL_ACTION_BACK` → `GLOBAL_ACTION_HOME` (lines 152–154).
   - **There is no PiP / minimize step anywhere in either service.**
@@ -64,7 +64,7 @@ Also worth inspecting in that dump: the children of `hatch-floating-call-control
 
 - Platform contract: `GLOBAL_ACTION_HOME` produces the user-leave-hint path. An activity that declares `supportsPictureInPicture` **and** enables auto-enter (`PictureInPictureParams.Builder.setAutoEnterEnabled(true)`, Android 12+; or calls `enterPictureInPictureMode()` from `onUserLeaveHint()` on older versions) shrinks into PiP. Without that opt-in, HOME simply backgrounds the app. This is the contract demonstrated by Google's official sample (see GitHub section).
 - Our service already performs `GLOBAL_ACTION_HOME` safely (end-hunt fallback, `VoiceAccessibilityService.java:154`) — no new permission or capability is needed.
-- Degraded-but-useful outcome if aura lacks auto-PiP: HOME backgrounds Muse while the voice session's audio continues — the phone returns to Jonathan's control and the conversation keeps going, re-enterable via recents/notification. Not PiP, but it does satisfy "don't take over my screen."
+- Degraded-but-useful outcome if aura lacks auto-PiP: HOME backgrounds Muse while the voice session's audio continues — the phone returns to the user's control and the conversation keeps going, re-enterable via recents/notification. Not PiP, but it does satisfy "don't take over my screen."
 - `GLOBAL_ACTION_BACK` is **not** recommended as the probe: from a session screen it may pop back to chat or disrupt the session UI; HOME is the clean probe and doubles as the Q1/Q4 diagnostic.
 
 ## Q5 — Verdict
@@ -82,7 +82,7 @@ Also worth inspecting in that dump: the children of `hatch-floating-call-control
 1. After the START tap lands, wait for `observeVoiceSessionUi() == UI_PRESENT`, then settle ~600–1200 ms.
 2. One-shot PiP step, in order: (a) tap by the Q3 view-id list; (b) tap by the Q3 description/label list; (c) if still full-screen and PiP-on-start is configured, `performGlobalAction(GLOBAL_ACTION_HOME)` once.
 3. Log which branch fired (and the full session node inventory on the first run) to `BridgeLog`, so the first live trial produces the missing evidence either way.
-4. Verify outcome by window inspection (`getWindows()` — a PiP window presents as a small separate window) plus Jonathan's visual confirmation on the first trial.
+4. Verify outcome by window inspection (`getWindows()` — a PiP window presents as a small separate window) plus the user's visual confirmation on the first trial.
 
 **Only a live on-device trial can settle:** (1) whether a minimize control exists in the session UI (full node inventory); (2) whether the voice activity auto-enters PiP on HOME; (3) whether speak-first audio and the session survive PiP/backgrounding intact; (4) the exact settle timing between connect and the PiP step.
 
@@ -109,7 +109,7 @@ Also worth inspecting in that dump: the children of `hatch-floating-call-control
 
 ## Sources
 
-- Our code: `~/workspace/muse-device-assistance/app/src/com/jonathancruzate/metamusedeviceassistance/VoiceAccessibilityService.java`; `~/workspace/custom-skills/local-muse-voice-mode-shortcut/SKILL.md`.
-- Live markers: `~/workspace/muse-device-assistance/docs/execution-2026-11-08.md` (2026-11-08 23:31 EST foreground dump).
+- Our code: `<workspace>/muse-device-assistance/app/src/com/jonathancruzate/metamusedeviceassistance/VoiceAccessibilityService.java`; `<workspace>/custom-skills/local-muse-voice-mode-shortcut/SKILL.md`.
+- Live markers: `<workspace>/muse-device-assistance/docs/execution-2026-11-08.md` (2026-11-08 23:31 EST foreground dump).
 - APKMirror release page (13.0.0.4.159) + Wayback snapshot 2026-10-23; acquisition attempts logged in `pip-investigation-progress.md` beside this file.
 - GitHub connector reads: googlesamples/android-PictureInPicture README; NoelJacob/open-metamuse README + CONTRIBUTING.md + root listing; Skythinker616/gpt-assistant-android README; repo/code searches as itemized above.

@@ -1,7 +1,7 @@
 # Device Assistance — Wave 2 scoping (2026-11-09)
 
 Parent: tracked item `goal_f5284ed781eb` (Device Assistance
-capabilities build-out), green-lit in full by Jonathan 2026-11-09.
+capabilities build-out), green-lit in full by the user 2026-11-09.
 Source: `docs/device-assistance-capabilities-brainstorm-2026-11-09.md`
 §3 (remainder), §4 (`watch`), §6. Wave 1 covered §1, §2, §4 (`buds`
 finish + `shield` namespace), §5, §7, and the §3 connector checklist
@@ -18,7 +18,7 @@ it says so.
 ## 1. Voice-channel systematization (brainstorm §3, remainder)
 
 Premise (already true, not re-scoped): `voice_mode` is LIVE in
-Device Assistance v1.5.2 under Jonathan's 2026-11-08 discretion grant,
+Device Assistance v1.5.2 under the user's 2026-11-08 discretion grant,
 with the SPEAK-FIRST rule and the main-chat bridge procedure (a
 session fired from any non-main chat must be bridged by a user-role
 relay message in the main chat, which owns the session and speaks
@@ -28,9 +28,9 @@ what a spoken brief must contain so any path can generate one.
 
 ### 1.1 Paths that should prefer `voice_mode`
 
-**(a) Blocked-on-Jonathan heartbeat calls — migrate first.**
-Today: `HEARTBEAT.md`, "Blocked-on-Jonathan calls" (his order,
-2026-11-03) — a genuine needs-Jonathan block (needs_human, exhausted
+**(a) Blocked-on-the user heartbeat calls — migrate first.**
+Today: `HEARTBEAT.md`, "Blocked-on-the user calls" (his order,
+2026-11-03) — a genuine needs-the user block (needs_human, exhausted
 failure, urgent user-facing item) places ONE agentring call per
 dedup-key, ever; never in Night mode; a purely informational flag
 never calls.
@@ -79,7 +79,7 @@ researched brief). Desk-first mornings stay text-only. The text
 digest is still posted in full; the spoken brief is its headline
 layer (§1.2), never a replacement that hides detail.
 Owner: main agent (ramp-up is a main-chat behavior, not a job).
-Gate: Jonathan's reaction on the first 2–3 spoken ramp-ups decides
+Gate: the user's reaction on the first 2–3 spoken ramp-ups decides
 whether the day-shape rule stands or narrows.
 
 **(c) Bedtime wind-down spoken brief.**
@@ -103,7 +103,7 @@ and holding the phone, inside Wind Down, never after Sleep starts.
 
 **Explicitly NOT migrated:** inbound "call Muse" (the agentring-for-
 Muse handset — a different surface; he calls it, it does not become
-`voice_mode`), business calling (agentring is Jonathan-only by rule;
+`voice_mode`), business calling (agentring is the user-only by rule;
 business calls keep their own lane), and the departure copilot's
 spoken opener (Wave 1 §2 work — it consumes the brief spec below but
 its routing is already scoped there).
@@ -143,11 +143,11 @@ its routing is already scoped there).
 |---|---|---|
 | Adopt this routing policy + brief spec into `local-muse-device-assistance` skill (voice section addendum) | Parent chat | — |
 | (a) `HEARTBEAT.md` channel-choice step + `channel:` note field; agentring skill pointer line | Parent chat (main-agent-owned files) | 3 supervised trials before unsupervised use |
-| (b) Main-chat ramp-up: day-shape rule + spoken rendering from the text digest | Main agent habit, no job edit | Jonathan's reaction after 2–3 runs |
+| (b) Main-chat ramp-up: day-shape rule + spoken rendering from the text digest | Main agent habit, no job edit | the user's reaction after 2–3 runs |
 | (c) `overnight-job-bedtime-ask` body: one pointer line to the spoken form + in-hand preconditions | Parent chat (cron edit) | Text ask stays default until spoken form proves out |
 | Engagement-window + no-engage logging convention (§1.2.6) applied uniformly | Whoever runs the path | — |
 
-**Open questions for Jonathan (do not block scoping):** the
+**Open questions for the user (do not block scoping):** the
 no-engagement window before fallback/close-out (suggest 60 s for
 (a), end-of-brief for (b/c)) · whether (c) should *replace* the text
 ask on in-hand nights or always be additive · whether (b) extends
@@ -159,11 +159,11 @@ to Stephany-relevant mornings (shared plans) or stays his-only.
 
 ### 2.1 What already exists (build on it, don't duplicate it)
 
-**Muse for Wear OS** (`~/workspace/muse-wear-os/`, skill
+**Muse for Wear OS** (`<workspace>/muse-wear-os/`, skill
 `local-muse-wear-os`): the standalone Galaxy Watch 8 Classic app
 (Galaxy Watch 8 Classic, Fi LTE), package
 `com.jonathancruzate.metamusewearos`, v1.0.1. The watch talks to
-Stef through the `muse-watch` Cloudflare Worker (watch POSTs
+Muse through the `muse-watch` Cloudflare Worker (watch POSTs
 `/ask`, polls `/answer/:id`; the `muse-watch-poll` hook wakes a
 worker per question). Two facts govern everything below:
 
@@ -273,7 +273,7 @@ verbs. If the §2.6 spike finds Health Connect already carries
 trustworthy onset, `watch_sleep_get` narrows to worn-state +
 onset-delta only.
 
-### 2.5 Jonathan's on-device steps (complete list)
+### 2.5 the user's on-device steps (complete list)
 
 - Keep wearing the watch overnight (the obvious one — an unworn
   night is no data).
@@ -337,8 +337,8 @@ The existing device-care surface in our own automations is
 `nightly-automations-review` cron (daily ~01:22 ET, owner
 `goal:nightly-hygiene`; procedure: `local-tending` skill +
 §13 of the job body). §13 already runs a deterministic script leg
-nightly — `~/workspace/phone-toolkit/phone_audit.py`, writing
-`~/workspace/phone-toolkit/state/latest-audit.json`, diffed against
+nightly — `<workspace>/phone-toolkit/phone_audit.py`, writing
+`<workspace>/phone-toolkit/state/latest-audit.json`, diffed against
 the previous night — and it **already has a weekly leg**: the
 `phone_settings_snapshot.sh` settings snapshot, run weekly with
 §12. §13 is also where the v1.4.2 crash loop would have surfaced
@@ -363,9 +363,9 @@ mirroring, but the job itself is the wrong home.
   (executor: worker shell script leg, like `phone_audit.py` —
   deterministic, zero-model; classification of any finding is agy
   economy, per §13's existing routing row).
-- **Script (to build):** `~/workspace/phone-toolkit/da_health_read.py`,
+- **Script (to build):** `<workspace>/phone-toolkit/da_health_read.py`,
   sibling to `phone_audit.py`, writing state to
-  `~/workspace/phone-toolkit/state/da-health-latest.json` +
+  `<workspace>/phone-toolkit/state/da-health-latest.json` +
   keeping the prior week's file for the diff.
 - **Reads, per device** — phone now; Shield added the moment a
   `shieldbridge:report` exists in the Worker KV (Wave 1's Shield
@@ -412,9 +412,9 @@ always writes state; it speaks only on a defect.
   loop (≥5 crashes/7 d), unexplained report silence >24 h,
   `self_test_ok` flipped to false, `parse_ok` false at read time.
 - **Needs-you filing** only for a surfaced defect that needs
-  Jonathan (a permission lost that ADB cannot re-grant, a build
+  the user (a permission lost that ADB cannot re-grant, a build
   that must be reinstalled by hand), dedup-key
-  `da-health:<signature>`; the job never messages Jonathan
+  `da-health:<signature>`; the job never messages the user
   directly — Tending's normal reporting carries it.
 - **Recoveries are logged, never alerted** (a defect present last
   week and absent this week gets one line in state + the log).
@@ -437,3 +437,29 @@ Shield reporting node · the buds package joins the crash filter
 after the Wave 1 SPP verification lands. Parent chat owns the
 cron-body edit + the go-live call; this section is the spec it
 edits from.
+
+## Resolution notes (2026-11-18, build day)
+
+This design was executed in full on 2026-11-18 (records:
+wave2-voice-2026-11-18.md, wave2-watch-spike-2026-11-18.md,
+wave2-watch-namespace-2026-11-18.md, wave2-health-read-2026-11-18.md).
+Three scoping assumptions were overtaken by events and are resolved
+here so no reader treats them as open:
+
+- The section 1.1(a) gate (3 supervised trials before unsupervised
+  voice-first use) is SATISFIED BY HISTORY: the proof run happened
+  after this doc was written, in supervised live use on 2026-11-11
+  (02:47 EST end-to-end, the user's confirmation), 2026-11-13, and
+  2026-11-14/15/16. No trials are owed (the user's correction,
+  2026-11-18).
+- Section 2's watch transport decision (Option A, Worker-mediated
+  on-watch plugin) is DEAD: the hand-built Muse for Wear OS app
+  was retired 2026-11-09 in favor of Meta's official watch app and
+  the muse-watch Worker was deleted. The shipped namespace is
+  server-side over Health Connect, read-only; the user accepted
+  the read-only v1 on 2026-11-18, so notify/find stay
+  NOT_SUPPORTED by his decision.
+- Section 1.1(c)'s host cron, overnight-job-bedtime-ask, was
+  disabled at the user's order on 2026-11-13 and remains disabled;
+  the spoken wind-down form is documented in its body and in the
+  Device Assistance skill, dormant until he re-enables it.

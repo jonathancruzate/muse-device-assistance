@@ -1,6 +1,6 @@
 # TV profile — v1.5.0 (LEG A, 2026-11-08 evening)
 
-Built at Jonathan's order ("Do both") under tracked item
+Built at the user's order ("Do both") under tracked item
 goal_8bdf2969b528 (Muse integration on NVIDIA Shield). Architecture
 ratified 2026-11-08 10:10 EST: ONE app, runtime Shield detection +
 TV profile, no separate app.
@@ -103,11 +103,11 @@ TV profile, no separate app.
   (observed Home / desired away at 01:53:58Z). The TV fencing
   holds on the phone exactly as designed: same APK, phone profile.
 
-## Remaining Jonathan step (unchanged, on-device by design)
+## Remaining the user step (unchanged, on-device by design)
 
 The Shield instance has **no Worker secret entered** — the v1.3.2
 install deliberately never received one, and this leg did not
-enter any secret. Until Jonathan opens Muse Device Assistance
+enter any secret. Until the user opens Muse Device Assistance
 on the Shield and saves the Worker base URL + secret there, the
 TV service runs and observes locally but posts no shieldbridge
 reports (workerConfigured=false). After that one step, reports

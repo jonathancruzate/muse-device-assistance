@@ -1,6 +1,6 @@
 # Context engine — encoding note (2026-11-09)
 
-Jonathan green-lit the Device Assistance build-out on 2026-11-09,
+the user green-lit the Device Assistance build-out on 2026-11-09,
 including brainstorm §1 (context engine) and §3 (voice_mode as the
 standard outbound voice channel), from
 `docs/device-assistance-capabilities-brainstorm-2026-11-09.md`.
@@ -32,7 +32,7 @@ there as binding judgment, on top of its existing rules 1–3:
   report's battery / network / storage; a dying, offline, or full
   phone stops the task at the pre-flight with the reason named.
 - **(d) Phone-forgotten** — heartbeat stale >30 min while GLS
-  shows Jonathan away from home / moving → treat the phone as
+  shows the user away from home / moving → treat the phone as
   left behind: house channels, not phone channels; no
   `voice_mode`; Daisy-alone / reachability reasoning proceeds on
   "phone home without him." Stale heartbeat while he's home is

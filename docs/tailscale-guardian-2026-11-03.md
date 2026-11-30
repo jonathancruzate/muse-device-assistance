@@ -1,6 +1,6 @@
 # Tailscale guardian — v1.3.1 (2026-11-03)
 
-Jonathan's idea, 2026-11-03 02:16 EST: "We can self heal tailscale with
+the user's idea, 2026-11-03 02:16 EST: "We can self heal tailscale with
 the app." Built and shipped the same night as v1.3.1.
 
 ## The failure it answers

@@ -1,6 +1,6 @@
 # Device Assistance — capability brainstorm (2026-11-09)
 
-Jonathan's ask (2026-11-09 01:55 EST): "brainstorm how we can use our new
+the user's ask (2026-11-09 01:55 EST): "brainstorm how we can use our new
 device Assistance for muse capabilities."
 
 Ground truth this builds on (connector doc, verified 2026-11-08):
@@ -17,7 +17,7 @@ host bus (first plugin: Galaxy Buds `buds_*`, SPP verbs built but not
 yet live-verified), and a TV profile of the same app on the Shield
 (v1.5.0, observing locally; no Worker secret entered on the Shield
 yet, so it posts no reports). Phase 2 routine actuation remains
-DISARMED — Jonathan's in-app call, always.
+DISARMED — the user's in-app call, always.
 
 ## 1. Context engine — the phone as Muse's live "what is he doing" sensor
 `screen_foreground` + the report's status set are a real-time context
@@ -33,7 +33,7 @@ feed no other lane gives:
   from the fresh report before any heavy phone task (updates, photo
   work, long ADB sessions) — stop discovering a dead phone mid-task.
 - **Phone-forgotten detection:** report heartbeat stale + GLS shows
-  Jonathan moving = he left without the phone → Daisy-alone and
+  the user moving = he left without the phone → Daisy-alone and
   reachability logic changes (call the house, not the phone).
 
 ## 2. Departure & errand copilot — chained allowlisted verbs
@@ -50,7 +50,7 @@ driver.
 The discretion grant (2026-11-08) + speak-first + main-chat bridge
 rules are all in place; what's missing is systematizing when Muse
 uses it instead of the agentring line or MacroDroid TTS:
-- Blocked-on-Jonathan escalations that today ring the agentring
+- Blocked-on-the user escalations that today ring the agentring
   could open a voice session first when the phone is in hand
   (screen on, not in a call) — agentring stays the fallback when
   the phone is idle/locked or he doesn't engage.
@@ -72,7 +72,7 @@ Next namespaces, in value order:
   device that knows sleep onset, which feeds the bedtime-prediction
   goal directly.
 - **`shield` as a first-class namespace via the TV profile:** once
-  the Worker secret is entered on the Shield (Jonathan's on-device
+  the Worker secret is entered on the Shield (the user's on-device
   step), the TV becomes a second controllable node — app launch for
   movie night, foreground reads for presence corroboration (TV on +
   foreground = living room occupied), media transport.
@@ -85,7 +85,7 @@ Next namespaces, in value order:
 Night-mode routine firing without MacroDroid is built and disarmed.
 The honest path: run the shadow-diff nights now (bridge verdicts
 logged against the incumbent system's outcomes — zero risk, pure
-data), bring Jonathan the agreement stats, and let him arm it with
+data), bring the user the agreement stats, and let him arm it with
 evidence in hand. Until then MacroDroid stays the actuator and the
 bridge stays the judge — which is already the valuable half.
 
@@ -109,13 +109,13 @@ verified-ack pattern ("a fire is never a success; only observed
 state matching desired is") is the piece worth exporting even if
 the app itself never leaves this house.
 
-## Suggested order (needs Jonathan's picks to become plans)
+## Suggested order (needs the user's picks to become plans)
 1. Buds SPP verification run (small, unblocks the plugin story).
 2. Shield Worker secret entry (his 2-minute on-device step) →
    Shield becomes a reporting node.
 3. Context-engine rules wired into proactivity (channel choice +
    interruptibility) — pure Muse-side logic, no new phone code.
 4. Departure copilot sequence on the calendar ladder.
-5. Shadow-diff nights for Phase 2, stats to Jonathan.
+5. Shadow-diff nights for Phase 2, stats to the user.
 6. `gadget-android-phone` upstream candidate drafted, held for a
    PR slot.

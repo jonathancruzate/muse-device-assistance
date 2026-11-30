@@ -6,7 +6,7 @@ separate, gated step — see "Conditions for going live" below.
 
 Source: brainstorm §2 ("Departure & errand copilot"),
 `docs/device-assistance-capabilities-brainstorm-2026-11-09.md`.
-Green-lit by Jonathan 2026-11-09; tracked as
+Green-lit by the user 2026-11-09; tracked as
 `goal_bd2e775ce85a` under the Device Assistance capabilities
 build-out (`goal_f5284ed781eb`).
 
@@ -116,8 +116,8 @@ live Departure Copilot run is not finished when the script exits:
    automation origin, exactly like the Shield relay messages).
    Delivery form is decisive: an agent instruction via
    `chat.send_message` does **not** reach a running voice session
-   (Jonathan's 2026-11-09 00:04 finding) — the bridge only lands
-   when it enters the thread as Jonathan.
+   (the user's 2026-11-09 00:04 finding) — the bridge only lands
+   when it enters the thread as the user.
 3. The receiving (main-chat) side speaks first, immediately, with
    the suggested opener (SPEAK-FIRST rule: a self-activated
    session is a call Muse placed; never an open silent session).
@@ -161,19 +161,19 @@ sends `muse-departure-copilot/1.0`.
   403) is also in the shadow log — the User-Agent transport note
   above came from it. The log is append-only audit; all three
   lines are well-formed JSON.
-- Log: `~/workspace/goals/departure-copilot-chained-nav-media-dnd-voice-sequence/hidden_files/shadow-log.jsonl`
+- Log: `<workspace>/goals/departure-copilot-chained-nav-media-dnd-voice-sequence/hidden_files/shadow-log.jsonl`
 
 ## Conditions for going live
 
 ALL of the following, in order:
 
-1. Jonathan's explicit go-ahead for live mode (his green-light on
+1. the user's explicit go-ahead for live mode (his green-light on
    2026-11-09 covered building this in shadow; the first live
    firing is its own decision unless he says otherwise).
 2. The caller is a chat that can and will send the bridge message
    as a user-role relay into the main chat **in the same
    handling**, immediately on the script's exit.
-3. A supervised first run: Jonathan present/aware, a real
+3. A supervised first run: the user present/aware, a real
    departure with a one-token destination, and the run's JSON
    record + main-chat speak-first both verified afterwards
    (session observably started; opener spoken; nav/DND
@@ -183,5 +183,5 @@ ALL of the following, in order:
    refusal is read as the system working, not failing.
 
 Phase 2 actuation is untouched by this work and remains DISARMED;
-arming it is Jonathan's in-app decision only, and nothing in this
+arming it is the user's in-app decision only, and nothing in this
 sequence needs it.

@@ -1,6 +1,6 @@
 # Local push replacement — v1.6 design (2026-11-09)
 
-Jonathan's orders, in sequence, 2026-11-09 09:34–09:41 EST:
+the user's orders, in sequence, 2026-11-09 09:34–09:41 EST:
 1. Replace the rest of MacroDroid, locally, instead of relying on endpoints.
 2. For notifications: turn them into a push activity instead of Muse
    having to pull notifications using tokens.
@@ -98,7 +98,7 @@ All of it is buildable locally in Muse Device Assistance:
   Sound/power/meeting/commute branches that are really settings
   (ringtones, DND, power-save boolean via shell templates) move to
   the loopback shell allowlist where a template exists; the rest
-  stay routine-shortcut links. Arming remains Jonathan's in-app
+  stay routine-shortcut links. Arming remains the user's in-app
   act, per mode — never Muse's.
 
 ## 3. Push architecture (the pattern for every channel)
@@ -138,7 +138,7 @@ Rules:
   that state in the regular bridge report (`push_channels` object),
   so silence is never mistaken for "nothing happened."
 
-## 4. Per-channel user control (Jonathan's order, 2026-11-09 09:41)
+## 4. Per-channel user control (the user's order, 2026-11-09 09:41)
 
 Every channel gets its own switch in MainActivity, in a new
 "Push channels — this device → Muse (you control each one)"
@@ -158,7 +158,7 @@ section, following the exact existing pattern (`K_VOICE_ENABLED` /
 | Mode reconcile (local) | `push_mode_reconcile` | ON† | Existing 60-s cycle | none |
 
 \* OFF is the honest default for new capability in this app
-(voice_mode precedent). \*Migration: when Jonathan turns Notifications
+(voice_mode precedent). \*Migration: when the user turns Notifications
 ON in v1.6 and the first push lands, MacroDroid Notify Push gets
 disabled by him on-phone to avoid double-posting (drain dedupes by
 package|title|text in the meantime). †Mode reconcile is the bridge's
@@ -172,7 +172,7 @@ Toggle semantics, all channels:
   jumps to now, no historical dump without asking).
 - The bridge report's `push_channels` object reports each channel's
   toggle + last-push time + last error, so Muse can see the state
-  Jonathan set without asking him.
+  the user set without asking him.
 - TV profile: every push channel is gated OFF on the Shield, same
   as other phone surfaces.
 
@@ -181,7 +181,7 @@ Toggle semantics, all channels:
 1. **v1.6 core:** Store keys + MainActivity toggle section +
    `PushClient` (POST /device-push) + `push_channels` in report.
 2. **Notifications channel** (replaces MacroDroid Notify Push +
-   notifications.get pulls) — first, per Jonathan's emphasis.
+   notifications.get pulls) — first, per the user's emphasis.
 3. **Low Battery channel** (replaces Low Battery Alert).
 4. **Worker /device-push ingress + drains** for the live channels;
    repoint phone-notify consumers; dedupe against MacroDroid during
@@ -216,13 +216,13 @@ Toggle semantics, all channels:
    run. Routing row added to the local-trigger-routing skill
    (Phone notifications section) before the hook was created;
    tracked on goal_0b4ebbb0ed33.
-   **Primary/legacy framing (Jonathan's order, 2026-11-09):**
-   Jonathan turned the app's Notifications channel ON at ~10:04
+   **Primary/legacy framing (the user's order, 2026-11-09):**
+   the user turned the app's Notifications channel ON at ~10:04
    EST and the app was verified pushing real posted AND removed
    events from 15:04:43Z — so `device-push-drain` is the PRIMARY
    notification intake going forward. MacroDroid's Notify Push
    macro is redundant; the `phone-notify-drain` lane is the legacy
-   overlap lane, retired once Jonathan disables that macro
+   overlap lane, retired once the user disables that macro
    on-phone (not yet confirmed disabled). Post-baseline live
    proof 15:12Z: first new-stream poll handed 1 actionable item
    to the urgent inbox and caught 4 cross-lane duplicates.
@@ -234,10 +234,10 @@ Toggle semantics, all channels:
 7. **Health Connect channel** — changes-token check + push;
    retire the 3 daily sync crons to a weekly backstop audit.
 8. **Mode reconcile expansion** — Phase 2 links for all house
-   modes presented to Jonathan with shadow-diff evidence
+   modes presented to the user with shadow-diff evidence
    (goal_2b6213617252); on his arming, Mode Poll + the universal
    webhook macro are retired by him on-phone. This is the only step
-   gated on Jonathan.
+   gated on the user.
 9. **Skill + connector update in the same handling as the build**
    (standing rule: every APK ships with its skill) + GitHub
    private backup + public export.
@@ -245,6 +245,6 @@ Toggle semantics, all channels:
 ## 6. What does NOT change
 - Samsung Routines remain the actuator; no signature-gate claims.
 - The Worker secret lives only on-device; nothing is hardcoded.
-- Phase 2 arming/linking/test-fire stay Jonathan's in-app actions.
+- Phase 2 arming/linking/test-fire stay the user's in-app actions.
 - Outward catalog actions (`message.send`, `phone.dial`) keep their
   existing approval rules — push is read/intake only.
