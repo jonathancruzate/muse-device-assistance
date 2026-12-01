@@ -28,7 +28,7 @@ import java.nio.charset.StandardCharsets;
  *  into its storage), so this on-device store is the closest real
  *  endpoint the path can terminate at today: the data is ON the phone,
  *  in this app's store, inspectable via the BridgeLog and the bridge
- *  report — no Cloudflare Worker, no relay, no mailbox of ours is in
+ *  report — no Cloudflare, no relay, no mailbox of ours is in
  *  the path. The channel's cursor / last_push_at advance on this local
  *  delivery (verify-then-mark against the tier-1 endpoint). The
  *  residual gap is stated plainly: nothing on the phone currently
@@ -39,7 +39,7 @@ import java.nio.charset.StandardCharsets;
  *  and only when — the configured base is an https *.ts.net base (the
  *  Tailscale Serve form, tailnet-only, TLS so the targetSdk-35
  *  cleartext ban does not apply), the payload is ALSO POSTed to
- *  {base}/device-push as before. A Worker base, an http base, or any
+ *  {base}/device-push as before. A non-tailnet base, an http base, or any
  *  other base is never POSTed to from this client: the data channels
  *  do not speak to Cloudflare at all as of v1.11. Mirror failures are
  *  logged via BridgeLog; they do NOT mark the channel in error and do
@@ -50,7 +50,7 @@ import java.nio.charset.StandardCharsets;
  *  endpoint's store, not a retry queue anymore).
  *
  * The control lanes (state report, command channel, mode loop) do NOT
- * ride this client — they stay on WorkerClient and its rendezvous,
+ * ride this client — they stay on RelayClient and its rendezvous,
  * per the design's control-lane treatment.
  *
  * Discipline (unchanged from v1.6):
@@ -70,7 +70,7 @@ public final class PushClient {
         return pushPayload(ctx, source, System.currentTimeMillis(), items);
     }
 
-    /** Fire-and-forget push on a fresh worker thread. */
+    /** Fire-and-forget push on a fresh background thread. */
     public static void pushAsync(final Context ctx, final String source, final JSONArray items) {
         final Context app = ctx.getApplicationContext();
         new Thread(() -> push(app, source, items)).start();

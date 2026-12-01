@@ -37,11 +37,11 @@ import java.util.List;
  * Bundle is the acknowledgement the pack re-renders from.
  *
  * Execution reuses ShellBridge.executeGated: the identical
- * ShellAllowlist gates and dispatch as the Worker channel. No
- * new verbs. wear_install is refused locally (it is a Worker
+ * ShellAllowlist gates and dispatch as the Relay channel. No
+ * new verbs. wear_install is refused locally (it is a Relay
  * job flow, not a launcher surface). Shell templates also
  * require the loopback bridge to be paired and switched on,
- * exactly as on the Worker channel. Every call is counted;
+ * exactly as on the Relay channel. Every call is counted;
  * every refusal is counted and logged (never with the token).
  */
 public class LocalChannel extends ContentProvider {

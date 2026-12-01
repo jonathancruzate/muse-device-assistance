@@ -77,7 +77,7 @@ public class GroundTruthListener extends NotificationListenerService {
         // IGNORE always-running notifications entirely. This app's own
         // foreground-service notification is in that class, and it was
         // the loop source: every push updated it, the listener re-fired,
-        // and the re-push burned the Worker's KV write cap two days
+        // and the re-push burned the relay KV write cap two days
         // running (2026-11-09/10). Two guards, both silent (logging a
         // skip per item would itself be noise at shade rates):
         //  1. hard self-package exclusion — our own notifications are

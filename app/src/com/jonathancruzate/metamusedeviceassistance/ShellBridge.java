@@ -12,8 +12,8 @@ import java.util.List;
  * docs/loopback-shell-bridge-v1.4-design-2026-11-04.md).
  *
  * Each bridge cycle, after desired state is fetched, the bridge may
- * pull ONE structured command {id, template, args[]} from the Worker,
- * gate it through ShellAllowlist (the Worker is a transport, never an
+ * pull ONE structured command {id, template, args[]} from the Relay,
+ * gate it through ShellAllowlist (the Relay is a transport, never an
  * authority — it cannot widen the allowlist), execute it over the
  * loopback ADB connection, and post the result back over the same
  * channel. Every execution lands in the on-device bridge log with its
@@ -48,19 +48,19 @@ public final class ShellBridge {
         if (DeviceProfile.isTv(ctx)) return false;
         if (!Store.getBool(ctx, Store.K_SHELL_ON, false)) return false;
         if (!Store.getBool(ctx, Store.K_SHELL_PAIRED, false)) return false;
-        WorkerClient.Command cmd = WorkerClient.fetchCommand(ctx);
+        RelayClient.Command cmd = RelayClient.fetchCommand(ctx);
         if (cmd == null) return false;
 
         if (cmd.expiresAtMs > 0 && System.currentTimeMillis() > cmd.expiresAtMs) {
             BridgeLog.log(ctx, "SHELL", cmd.id + " expired before execution; reporting");
-            WorkerClient.postCommandResult(ctx, cmd.id, false, "", 0, "expired");
+            RelayClient.postCommandResult(ctx, cmd.id, false, "", 0, "expired");
             record(ctx, cmd, false, 0);
             return true;
         }
 
         LoopbackAdb.Result r = executeGated(ctx, cmd.template, cmd.args,
                 cmd.id);
-        WorkerClient.postCommandResult(ctx, cmd.id, r.ok, r.stdoutTail,
+        RelayClient.postCommandResult(ctx, cmd.id, r.ok, r.stdoutTail,
                 r.ms, r.error);
         record(ctx, cmd, r.ok, r.ms);
         return true;
@@ -77,7 +77,7 @@ public final class ShellBridge {
     }
 
     /**
-     * The gated execution core, shared by the Worker channel
+     * The gated execution core, shared by the Relay channel
      * (tick, above) and the v1.20 local channel (LocalChannel):
      * the SAME ShellAllowlist gates, the SAME native dispatch,
      * the SAME loopback execution. Callers own their own result
@@ -188,7 +188,7 @@ public final class ShellBridge {
         return r;
     }
 
-    private static void record(Context ctx, WorkerClient.Command cmd, boolean ok, long ms) {
+    private static void record(Context ctx, RelayClient.Command cmd, boolean ok, long ms) {
         Store.put(ctx, Store.K_SHELL_LAST_ID, cmd.id);
         Store.put(ctx, Store.K_SHELL_LAST_TEMPLATE, cmd.template);
         Store.put(ctx, Store.K_SHELL_LAST_OK, ok);

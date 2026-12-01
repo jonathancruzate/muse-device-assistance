@@ -22,7 +22,7 @@
          Samsung gates every programmatic mode surface behind
          signatureOrSystem, so this app owns truth + verification instead:
          ground truth from the Modes and Routines app's own notifications,
-         desired state from the mode-sync Worker, verified acks only.
+         desired state from the device relay, verified acks only.
          v1.0.0 = Phase 0 probe + Phase 1 SHADOW reconciler (never fires). -->
 
     <uses-permission android:name="android.permission.INTERNET" />

@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Setup + status screen. Sections: Phase 0 probe, worker settings
+ * Setup + status screen. Sections: Phase 0 probe, relay settings
  * (secret entered here, on-device only), ground truth vs desired with
  * the reconciler's verdict and shadow plan, service controls, and the
  * on-device log tail.
@@ -177,7 +177,7 @@ public class MainActivity extends Activity {
                 + "debugging → Pair device with pairing code. Type the address "
                 + "(IP:port) and the 6-digit code it shows below, then tap Pair. "
                 + "After pairing, the bridge runs the battery self-test and arms "
-                + "itself. Only allowlisted commands from the Worker ever run.");
+                + "itself. Only allowlisted commands from the Relay ever run.");
         root.addView(shellHint);
 
         shellView = new TextView(this);
@@ -245,7 +245,7 @@ public class MainActivity extends Activity {
         }));
 
         shellCheck = new android.widget.CheckBox(this);
-        shellCheck.setText("Local shell: run allowlisted Worker commands over loopback ADB");
+        shellCheck.setText("Local shell: run allowlisted Relay commands over loopback ADB");
         shellCheck.setChecked(Store.getBool(this, Store.K_SHELL_ON, false));
         shellCheck.setOnCheckedChangeListener((v, checked) -> {
             if (syncingShellCheck) return;
@@ -314,7 +314,7 @@ public class MainActivity extends Activity {
         root.addView(extLabel);
 
         TextView extHint = new TextView(this);
-        extHint.setText("Worker commands can now also launch apps, open "
+        extHint.setText("Relay commands can now also launch apps, open "
                 + "navigation, control media + volume, set Do Not Disturb, "
                 + "read the foreground app, and switch the flashlight — "
                 + "all through the same allowlist, nothing free-form.");
@@ -638,7 +638,7 @@ public class MainActivity extends Activity {
 
         TextView lcHint = new TextView(this);
         lcHint.setText("The Muse Launcher Pack widgets can run the same "
-                + "allowlisted commands as the Worker channel, locally: "
+                + "allowlisted commands as the Relay channel, locally: "
                 + "opening the pairing window below mints a one-time token "
                 + "the pack claims (its app signature is verified first). "
                 + "Revoke here or in the pack's setup at any time.");
@@ -659,15 +659,17 @@ public class MainActivity extends Activity {
         }));
 
         TextView settingsLabel = new TextView(this);
-        settingsLabel.setText("\nWorker settings (secret lives only on this phone)");
+        settingsLabel.setText("\nRelay settings (secret lives only on this phone)");
         settingsLabel.setTextSize(16);
         root.addView(settingsLabel);
 
         baseUrlField = new EditText(this);
-        baseUrlField.setHint("Worker base URL, e.g. https://jonathancruzate.com/mode-sync");
+        baseUrlField.setHint("Relay base URL, e.g. https://vps.taila56db5.ts.net:8443");
         baseUrlField.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
-        baseUrlField.setText(Store.get(this, Store.K_BASE_URL,
-                "https://jonathancruzate.com/mode-sync"));
+        // v1.39: no default/prefill — the retired mode-sync URL is
+        // gone. A fresh install shows an empty field; an existing
+        // install keeps its stored base (the pref value wins).
+        baseUrlField.setText(Store.get(this, Store.K_BASE_URL, ""));
         root.addView(baseUrlField);
 
         secretField = new EditText(this);
@@ -677,20 +679,20 @@ public class MainActivity extends Activity {
         secretField.setText(Store.get(this, Store.K_SECRET, ""));
         root.addView(secretField);
 
-        root.addView(button("Save worker settings", v -> {
+        root.addView(button("Save relay settings", v -> {
             Store.put(this, Store.K_BASE_URL, baseUrlField.getText().toString().trim());
             Store.put(this, Store.K_SECRET, secretField.getText().toString().trim());
-            BridgeLog.log(this, "SETUP", "worker settings saved (configured="
-                    + Store.workerConfigured(this) + ")");
+            BridgeLog.log(this, "SETUP", "relay settings saved (configured="
+                    + Store.relayConfigured(this) + ")");
             toast("Saved");
             refresh();
         }));
 
         root.addView(button("Sync now (fetch desired + report)", v -> {
             new Thread(() -> {
-                WorkerClient.fetchDesired(this);
+                RelayClient.fetchDesired(this);
                 Reconciler.evaluate(this);
-                WorkerClient.postReport(this, "manual");
+                RelayClient.postReport(this, "manual");
                 refreshSoon();
             }).start();
             toast("Syncing…");
@@ -877,13 +879,13 @@ public class MainActivity extends Activity {
         sb.append("Profile: ").append(DeviceProfile.describe(this)).append('\n');
         sb.append("Bridge service: ")
           .append(Store.getBool(this, Store.K_SERVICE_ON, false) ? "ON" : "OFF").append('\n');
-        sb.append("Worker configured: ").append(Store.workerConfigured(this)).append('\n');
+        sb.append("Relay configured: ").append(Store.relayConfigured(this)).append('\n');
         sb.append("\nGROUND TRUTH (from Modes and Routines notifications)\n");
         sb.append("Current mode: ").append(Store.get(this, Store.K_GT_MODE, "—")).append('\n');
         sb.append("Running: ").append(Store.get(this, Store.K_GT_RUNNING, "—")).append('\n');
         sb.append("Last dump: ").append(gtAt == 0 ? "never" : fmt.format(new Date(gtAt)))
           .append(" · parse ok: ").append(Store.getBool(this, Store.K_GT_PARSE_OK, false)).append('\n');
-        sb.append("\nDESIRED (from Worker)\n");
+        sb.append("\nDESIRED (from relay)\n");
         sb.append("Mode: ").append(Store.get(this, Store.K_DESIRED_MODE, "—"))
           .append(" · seq ").append(Store.getLong(this, Store.K_DESIRED_SEQ, -1))
           .append(" · fetched ").append(desiredAt == 0 ? "never" : fmt.format(new Date(desiredAt)))

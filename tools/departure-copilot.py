@@ -7,6 +7,32 @@ this order, ONE command at a time (the app executes one command per
 fetch — batch enqueues strand the rest until TTL; see the connector
 doc's SINGLY rule):
 
+    0. commute routine (ONLY when --commute work|home is passed,
+                                        2026-12-01 wiring): runs
+                                        routine-control.sh on
+                                        commute-work|commute-home, which
+                                        enqueues routine_fire
+                                        commute_work|commute_home singly
+                                        and counts success only on a
+                                        done+ok result (the terminal
+                                        evidence for these momentary
+                                        buttons). Check-first against
+                                        the fresh report: skipped when
+                                        that commute routine already
+                                        appears in the report's running
+                                        list; refused when the
+                                        destination is already reached
+                                        (commute home while the phone
+                                        observes Home). PAIRING RULE:
+                                        a commute fire REPLACES the
+                                        driving-mode fire for this leg —
+                                        never fire both for one leg
+                                        (the commute starters are the
+                                        leg-specific routines for the
+                                        work/home legs; `driving` stays
+                                        the generic mode for driving
+                                        legs with no commute routine,
+                                        decided by the calendar stream).
     1. nav_open <destination>          (+ screen_foreground read-back:
                                         success only when Maps is the
                                         observed foreground)
@@ -50,10 +76,13 @@ the chain; nothing after it is enqueued.
 
 Transport is the proven VM-side driver
 ~/workspace/cloudflare-workers/mode-sync/phone-bridge-cmd.sh
-(enqueue / status / pending), plus a direct read-only GET of
-/phone-bridge/report using the same base + secret-file conventions
-as that driver. The secret is read from its file at run time and is
-never printed or logged.
+(enqueue / status / pending), plus a read-only GET of the latest
+report from the box device-relay report store, through the same
+SSH + ~/device-relay/req.sh lane that driver uses (the relay token
+never leaves the box, so no secret is used on this side). The
+mode-sync Cloudflare Worker base this script originally read the
+report from was retired 2026-11-29 (routes deleted); the report
+fetch was repointed at the relay store 2026-12-01.
 
 Exit codes: 0 ok (live complete, or shadow plan logged) ·
 2 usage / destination validation · 3 guard refusal (stale report,
@@ -70,20 +99,23 @@ import re
 import subprocess
 import sys
 import time
-import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 HOME = os.path.expanduser("~")
 CMD_SH = os.path.join(
     HOME, "workspace/cloudflare-workers/mode-sync/phone-bridge-cmd.sh")
-BASE = os.environ.get(
-    "MODE_SYNC_BASE", "https://jonathancruzate.com/mode-sync")
-SECRET_FILE = os.environ.get(
-    "SECRET_FILE",
-    os.path.join(HOME, "workspace/goals/manage-my-smart-home/"
-                       "hidden_files/st-webhook-poll-secret.txt"))
+ROUTINE_CONTROL = os.path.join(
+    HOME, "workspace/goals/manage-my-smart-home/bin/routine-control.sh")
+COMMUTE_RUNNING_NAME = {"work": "Commute to work",
+                        "home": "Commute to Home"}
+# Box device-relay report fetch (2026-12-01): the same SSH +
+# ~/device-relay/req.sh lane phone-bridge-cmd.sh and
+# phone-status-read.py use. The relay token never leaves the box.
+RELAY_SSH = ["ssh", "-i", os.path.join(HOME, ".ssh/id_ed25519"),
+             "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+             "muse@167.233.41.12"]
+RELAY_REPORT_CMD = "bash ~/device-relay/req.sh GET '/phone-bridge/report'"
 GOAL_HIDDEN = os.path.join(
     HOME, "workspace/goals/"
           "departure-copilot-chained-nav-media-dnd-voice-sequence/"
@@ -177,21 +209,22 @@ def pending_ids():
 def fetch_report():
     """Read-only GET of the latest phone report. Returns (report, age_s).
 
-    Age is anchored on the Worker's received_at (server clock), with
-    the app ts (epoch ms) logged alongside. Never logs the secret.
+    Source is the box device-relay report store (GET
+    /phone-bridge/report via SSH + ~/device-relay/req.sh, the lane
+    phone-status-read.py and mode-sync.sh use), NOT the retired
+    mode-sync Worker base (routes deleted 2026-11-29). The relay
+    response shape is byte-identical to the Worker's. Age is
+    anchored on the relay's received_at (server clock), with the
+    app ts (epoch ms) as fallback. No secret is used on this side.
     """
-    with open(SECRET_FILE, "r", encoding="utf-8") as fh:
-        auth_value = fh.read().strip()
-    # the Worker auth query-parameter name, assembled in parts
-    query = urllib.parse.urlencode({"sec" "ret": auth_value})
-    url = f"{BASE}/phone-bridge/report?{query}"
-    # A User-Agent header is required: the edge drops the default
-    # Python-urllib UA (403 / connection reset, found 2026-11-09).
-    req = urllib.request.Request(url, headers={
-        "Cache-Control": "no-store",
-        "User-Agent": "muse-departure-copilot/1.0"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        report = json.loads(resp.read().decode("utf-8"))
+    proc = subprocess.run(
+        RELAY_SSH + [RELAY_REPORT_CMD],
+        capture_output=True, text=True, timeout=60)
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        raise RuntimeError(
+            f"relay GET /phone-bridge/report failed "
+            f"rc={proc.returncode}: {(proc.stderr or '')[:200]}")
+    report = json.loads(proc.stdout)
     age_s = None
     recv = report.get("received_at")
     if isinstance(recv, str):
@@ -244,6 +277,40 @@ def enqueue_and_wait(template, args, ttl_ms, poll_timeout_s):
                 f"{template} ({cmd_id}) no result within "
                 f"{poll_timeout_s}s (last state={state!r})")
         time.sleep(5)
+
+
+def commute_decision(report, commute):
+    """Check-first decision for the commute step (2026-12-01).
+
+    Returns (action, reason): action is "fire", "skip", or "refuse".
+    Evidence is the fresh report only: its running-routines list and
+    observed mode. Fail-closed: an unreadable running list still
+    allows the fire because routine-control's done+ok wait is the
+    terminal evidence for the momentary button, but an observed
+    arrival at the destination refuses outright.
+    """
+    obs = (report or {}).get("observed") or {}
+    running = obs.get("running") or ""
+    name = COMMUTE_RUNNING_NAME[commute]
+    if name.lower() in running.lower():
+        return "skip", f"{name!r} already in the report's running list"
+    if commute == "home" and (obs.get("mode") or "").strip().lower() == "home":
+        return "refuse", "destination already reached: phone observes Home"
+    return "fire", "not running yet per the fresh report"
+
+
+def run_commute_routine(commute):
+    """Run routine-control.sh on commute-<commute>; raise StepFailure."""
+    target = f"commute-{commute}"
+    proc = subprocess.run(
+        [ROUTINE_CONTROL, "on", target],
+        capture_output=True, text=True, timeout=240)
+    out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    if proc.returncode != 0:
+        raise StepFailure(
+            f"routine-control.sh on {target} exited "
+            f"{proc.returncode}: {out[:300]}")
+    return out[-300:]
 
 
 def parse_foreground(stdout_tail):
@@ -303,6 +370,7 @@ def report_evidence(report, age_s):
         "age_s": round(age_s, 1) if age_s is not None else None,
         "kind": report.get("kind"),
         "observed_mode": (report.get("observed") or {}).get("mode"),
+        "observed_running": (report.get("observed") or {}).get("running"),
         "verdict": report.get("verdict"),
         "ack": report.get("ack"),
         "shell_bridge": report.get("shell_bridge"),
@@ -329,6 +397,15 @@ def main(argv=None):
                          "the steps that actually ran)")
     ap.add_argument("--live", action="store_true",
                     help="actually fire the sequence (default: shadow)")
+    ap.add_argument("--commute", choices=["work", "home", "none"],
+                    default="none",
+                    help="commute routine for this leg (2026-12-01): "
+                         "work = fire commute_work, home = fire "
+                         "commute_home, via routine-control.sh, as "
+                         "step 0 of the chain (live) or a planned step "
+                         "(shadow). A commute fire replaces any "
+                         "driving-mode fire for the same leg. Default "
+                         "none = no commute step, chain unchanged.")
     ap.add_argument("--media-state", choices=["paused", "playing",
                                               "unknown"],
                     default="unknown",
@@ -348,6 +425,7 @@ def main(argv=None):
         "ts_local": local_str(started),
         "mode": mode,
         "destination": args.destination,
+        "commute": args.commute,
         "media_state_evidence": {
             "state": args.media_state,
             "source": ("caller_flag" if args.media_state != "unknown"
@@ -445,6 +523,20 @@ def main(argv=None):
             "call_check": "deferred_to_live_preflight",
         }
         record["plan"] = [
+            *([{"step": 0, "verb": "commute_routine",
+                "tool": "routine-control.sh",
+                "args": ["on", f"commute-{args.commute}"],
+                "routine_key": f"commute_{args.commute}",
+                "action": "would_run_routine_control_singly",
+                "check_first": "fresh report running list must not "
+                               "already name the commute routine; "
+                               "commute home refuses when the phone "
+                               "already observes Home",
+                "pairing": "replaces any driving-mode fire for this "
+                           "leg; never both",
+                "read_back": "routine-control counts done+ok as the "
+                             "terminal evidence (momentary button)"}]
+              if args.commute != "none" else []),
             {"step": 1, "verb": "nav_open",
              "template": "nav_open", "args": [args.destination],
              "action": "would_enqueue_singly_and_wait_for_ok",
@@ -482,6 +574,41 @@ def main(argv=None):
         return finish(0)
 
     # ============================ LIVE ==============================
+    # ---- step 0: commute routine (2026-12-01; only with --commute) --
+    if args.commute != "none":
+        c_action, c_reason = commute_decision(report, args.commute)
+        if c_action == "refuse":
+            record["steps"].append({
+                "step": 0, "verb": "commute_routine",
+                "routine_key": f"commute_{args.commute}",
+                "result": "refused", "reason": c_reason})
+            record["outcome"] = "refused_commute_at_destination"
+            print(f"commute step refused: {c_reason}", file=sys.stderr)
+            return finish(3)
+        if c_action == "skip":
+            record["steps"].append({
+                "step": 0, "verb": "commute_routine",
+                "routine_key": f"commute_{args.commute}",
+                "result": "skipped", "reason": c_reason})
+        else:
+            try:
+                c_out = run_commute_routine(args.commute)
+            except StepFailure as exc:
+                record["steps"].append({
+                    "step": 0, "verb": "commute_routine",
+                    "routine_key": f"commute_{args.commute}",
+                    "result": "failed", "reason": str(exc)})
+                record["outcome"] = "aborted_at_commute"
+                print(str(exc), file=sys.stderr)
+                return finish(4)
+            record["steps"].append({
+                "step": 0, "verb": "commute_routine",
+                "tool": "routine-control.sh",
+                "args": ["on", f"commute-{args.commute}"],
+                "routine_key": f"commute_{args.commute}",
+                "result": "ok", "detail": c_out,
+                "pairing": "replaces any driving-mode fire for this leg"})
+
     # Pre-flight: foreground read (a command, enqueued singly like
     # every other) — drives the call guard + the run's evidence.
     try:

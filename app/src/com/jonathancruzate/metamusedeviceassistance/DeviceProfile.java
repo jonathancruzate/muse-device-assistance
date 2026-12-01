@@ -21,7 +21,7 @@ import android.os.Build;
  * Profile differences (all fenced behind isTv() so the live phone
  * build cannot regress):
  *   - Reports carry device="shield-bridge" and profile="tv" so the
- *     Worker stores them under shieldbridge:report, never the phone's
+ *     Relay stores them under shieldbridge:report, never the phone's
  *     phonebridge:report.
  *   - BridgeService auto-starts (MainActivity + BootReceiver), no
  *     "Start bridge" tap needed.
@@ -110,7 +110,7 @@ public final class DeviceProfile {
 
     public static boolean isPhone(Context ctx) { return !isTv(ctx); }
 
-    /** Worker "device" wire string for this instance. */
+    /** Relay "device" wire string for this instance. */
     public static String deviceString(Context ctx) {
         if (isTv(ctx)) return "shield-bridge";
         if (isDuo(ctx)) return "duo-bridge";

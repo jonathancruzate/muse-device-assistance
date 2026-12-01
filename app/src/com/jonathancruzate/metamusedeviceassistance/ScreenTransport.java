@@ -18,8 +18,8 @@ import java.nio.charset.StandardCharsets;
 /**
  * ScreenTransport — the v1.25 screen module's HTTP lane to the app's
  * configured base (since the v1.9 cut, the box device relay; the
- * Worker before it — this class does not care: it uses the same
- * Store base + secret as WorkerClient, entered on-device, never
+ * Relay before it — this class does not care: it uses the same
+ * Store base + secret as RelayClient, entered on-device, never
  * hardcoded, never logged).
  *
  * Routes (relay additions, docs/v1.25-screen-sharing-design-2026-11-13.md):
@@ -41,7 +41,7 @@ public final class ScreenTransport {
     /** Upload one JPEG frame. Returns true only on HTTP 2xx. */
     public static boolean postFrame(Context ctx, byte[] jpeg, int w, int h,
                                     boolean streaming) {
-        if (!Store.workerConfigured(ctx) || jpeg == null || jpeg.length == 0) return false;
+        if (!Store.relayConfigured(ctx) || jpeg == null || jpeg.length == 0) return false;
         try {
             JSONObject body = new JSONObject();
             body.put("frame_b64", Base64.encodeToString(jpeg, Base64.NO_WRAP));
@@ -60,7 +60,7 @@ public final class ScreenTransport {
     /** Post stream state (start/stop/error heartbeats). */
     public static boolean postState(Context ctx, boolean streaming, long frames,
                                     long startedAt, String error) {
-        if (!Store.workerConfigured(ctx)) return false;
+        if (!Store.relayConfigured(ctx)) return false;
         try {
             JSONObject body = new JSONObject();
             body.put("streaming", streaming);
@@ -78,7 +78,7 @@ public final class ScreenTransport {
 
     /** Drain the fast input queue; null when none / unreachable. */
     public static JSONArray fetchInputs(Context ctx) {
-        if (!Store.workerConfigured(ctx)) return null;
+        if (!Store.relayConfigured(ctx)) return null;
         String base = Store.get(ctx, Store.K_BASE_URL, "").trim();
         String secret = Store.get(ctx, Store.K_SECRET, "").trim();
         try {

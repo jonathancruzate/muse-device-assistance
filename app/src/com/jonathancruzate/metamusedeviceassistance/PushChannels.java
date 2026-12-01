@@ -11,7 +11,7 @@ import org.json.JSONObject;
  * One row per channel: its Store toggle key, its wire source name for
  * POST /device-push, and its cursor / last-push / last-error keys.
  * MainActivity builds its checkbox section from this table,
- * PushClient updates bookkeeping through it, and WorkerClient renders
+ * PushClient updates bookkeeping through it, and RelayClient renders
  * the report's push_channels object from it — so the three surfaces
  * can never disagree about what a channel is called.
  *
@@ -75,10 +75,12 @@ public final class PushChannels {
     // Connect permission + the Health Connect connector own health
     // data). Channel, observer (HealthPush), toggle, and the manifest
     // HC permission declarations are all gone, not just defaulted off.
-    public static final Channel BATTERY = new Channel(
-            "battery", "Low Battery (20% crossing)", "phone-battery",
-            Store.K_PUSH_BATTERY, Store.K_PUSH_BATTERY_CURSOR,
-            Store.K_PUSH_BATTERY_LAST_PUSH, Store.K_PUSH_BATTERY_LAST_ERROR, false);
+    // The Low Battery channel is REMOVED (Jonathan's order,
+    // 2026-11-23 — the fixed 20% crossing signaler was a MacroDroid
+    // parity port; battery decisions belong solely to the dynamic
+    // battery guardian, which samples levels itself). Channel,
+    // BatteryPush check, toggle, and Store keys are all gone, not
+    // just defaulted off — same pattern as the Health removal.
     public static final Channel MODE_RECONCILE = new Channel(
             "mode_reconcile", "Mode reconcile (local, existing loop)", "phone-mode",
             Store.K_PUSH_MODE_RECONCILE, Store.K_PUSH_MODE_RECONCILE_CURSOR,
@@ -86,7 +88,7 @@ public final class PushChannels {
 
     public static final Channel[] ALL = {
             NOTIFICATIONS, CALENDAR, CONTACTS, MESSAGES, DIALER,
-            CALL_LOG, BATTERY, MODE_RECONCILE,
+            CALL_LOG, MODE_RECONCILE,
     };
 
     public static Channel byId(String id) {

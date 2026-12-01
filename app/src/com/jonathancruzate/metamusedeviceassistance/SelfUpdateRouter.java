@@ -15,7 +15,7 @@ import java.security.MessageDigest;
 /**
  * SelfUpdateRouter — v1.21: executes the native `self_update`
  * command (gate: ShellAllowlist.checkSelfUpdate; transport: the
- * Worker command channel or the v1.20 local channel, unchanged).
+ * Relay command channel or the v1.20 local channel, unchanged).
  *
  * Why this exists (Jonathan's call, 2026-11-13): around 2026-11-10
  * the phone forgot the VM's wireless-debugging pairing, and every

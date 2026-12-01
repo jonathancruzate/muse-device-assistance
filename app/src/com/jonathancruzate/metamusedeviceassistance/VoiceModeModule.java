@@ -6,7 +6,7 @@ import android.provider.Settings;
 
 /**
  * VoiceModeModule — the v1.5 voice-mode self-activation module's
- * gate + Worker-command entry point (item 8 of the extension pack;
+ * gate + Relay-command entry point (item 8 of the extension pack;
  * Jonathan's 2026-11-03 proposal, named again 2026-11-08: "allowing
  * you to turn on voice mode yourself so you can decide when to
  * talk"). The mechanics live in VoiceLauncher /

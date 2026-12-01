@@ -13,7 +13,7 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 
 /**
- * The bridge loop: every minute, pull desired state from the Worker,
+ * The bridge loop: every minute, pull desired state from the Relay,
  * evaluate the reconciler against ground truth, and report — on any
  * change, and as a heartbeat at least every 15 minutes. The heartbeat is
  * the observability edge over MacroDroid (report §4.6): if this service
@@ -53,7 +53,7 @@ public class BridgeService extends Service {
         @Override
         public void run() {
             try {
-                if (Store.workerConfigured(BridgeService.this)) {
+                if (Store.relayConfigured(BridgeService.this)) {
                     ShellBridge.drainCommands(BridgeService.this);
                 }
             } catch (Exception e) {
@@ -216,7 +216,7 @@ public class BridgeService extends Service {
             // channels) but KEEPS the shell bridge + reports, under
             // its own duobridge identity.
             boolean duo = DeviceProfile.isDuo(this);
-            boolean configured = Store.workerConfigured(this);
+            boolean configured = Store.relayConfigured(this);
             // v1.9: per-cycle transport health for the probation
             // fallback below — did this cycle's desired fetch and
             // report attempt succeed against the current base?
@@ -225,22 +225,22 @@ public class BridgeService extends Service {
             boolean reportOk = false;
             if (configured && !tv) {
                 // Duo: no house-mode desired fetch (a phone surface;
-                // WorkerClient.fetchDesired self-guards too) — the
+                // RelayClient.fetchDesired self-guards too) — the
                 // transport directive rides it, so the Duo's base is
                 // whatever Jonathan entered in setup, by design.
-                if (!duo) fetchOk = WorkerClient.fetchDesired(this);
+                if (!duo) fetchOk = RelayClient.fetchDesired(this);
                 // v1.27: commands no longer execute here — the
                 // dedicated command thread (cmdLoop) owns fetch +
                 // execute, so a slow command can never freeze this
                 // cycle's reports or push again.
             }
             Reconciler.Verdict v = Reconciler.evaluate(this);
-            // v1.6 push channels: Low Battery crossing latch + retry of
-            // any queued push payloads. Both are no-ops when their
-            // channel is OFF / the queue is empty, and both are gated
-            // off on TV inside PushChannels/PushClient.
+            // v1.6 push channels: retry of any queued push payloads
+            // (no-op when the queue is empty), gated off on TV inside
+            // PushChannels/PushClient. (The v1.6 Low Battery crossing
+            // check that ran here is removed with its channel —
+            // see PushChannels.)
             if (!tv && !duo) {
-                BatteryPush.check(this);
                 // v1.7: observer diffs (calendar/contacts/messages/
                 // call log; dialer pushes live from its callback).
                 // (v1.12: the Health Connect change-log check is gone
@@ -254,7 +254,7 @@ public class BridgeService extends Service {
             boolean heartbeatDue = System.currentTimeMillis() - lastReport > HEARTBEAT_MS;
             if (configured && (changed || heartbeatDue)) {
                 reportAttempted = true;
-                reportOk = WorkerClient.postReport(this, changed ? "change" : "heartbeat");
+                reportOk = RelayClient.postReport(this, changed ? "change" : "heartbeat");
                 if (reportOk) {
                     lastReportedGtAt = gtAt;
                     lastReportedVerdict = v.state;
@@ -265,9 +265,9 @@ public class BridgeService extends Service {
             // report attempt failed against the new base probes the
             // previous base once and reverts if it answers (no-op
             // outside probation or with no previous base stored;
-            // WorkerClient.maybeRevertTransport owns the window).
+            // RelayClient.maybeRevertTransport owns the window).
             if (configured && !tv && !duo && !fetchOk && reportAttempted && !reportOk) {
-                WorkerClient.maybeRevertTransport(this);
+                RelayClient.maybeRevertTransport(this);
             }
             updateNotification(v);
         } catch (Exception e) {

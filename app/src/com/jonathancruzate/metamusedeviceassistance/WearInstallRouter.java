@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * WearInstallRouter — v1.13: executes the native `wear_install_face`
  * command (gate: ShellAllowlist.checkWearInstall; transport: the
- * Worker command channel, unchanged).
+ * Relay command channel, unchanged).
  *
  * Flow (all synchronous on the bridge thread, BudsRouter-style — an
  * install is a rare, deliberate command, and the command's own TTL

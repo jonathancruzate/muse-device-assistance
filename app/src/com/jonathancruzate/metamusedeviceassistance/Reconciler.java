@@ -4,7 +4,7 @@ import android.content.Context;
 
 /**
  * The reconciler — in v1.0.0 it runs in SHADOW mode: it evaluates desired
- * (from the Worker) against observed (notification ground truth), produces
+ * (from the Relay) against observed (notification ground truth), produces
  * the verified-ack decision and the drift plan, and LOGS what Phase 2
  * actuation would do. It NEVER fires a routine in this version.
  *
@@ -28,7 +28,7 @@ public final class Reconciler {
 
     private Reconciler() {}
 
-    /** House mode (Worker vocabulary) -> Samsung Current mode name.
+    /** House mode (Relay vocabulary) -> Samsung Current mode name.
      *  "away" has no Samsung Mode; it is the Switch Away routine latch. */
     public static String samsungModeFor(String houseMode) {
         if (houseMode == null) return null;
@@ -89,7 +89,7 @@ public final class Reconciler {
 
         if (desired.isEmpty()) {
             v.state = "unknown";
-            v.plan = "no desired state received from the Worker yet";
+            v.plan = "no desired state received from the Relay yet";
             return finish(ctx, v);
         }
         if (gtAt == 0 || !parseOk) {

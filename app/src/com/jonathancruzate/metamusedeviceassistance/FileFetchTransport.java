@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 /**
  * FileFetchTransport: the v1.36 files_get upload lane to the app's
  * configured base (the box device relay; the same Store base +
- * secret as WorkerClient and ScreenTransport, entered on-device,
+ * secret as RelayClient and ScreenTransport, entered on-device,
  * never hardcoded, never logged).
  *
  * Route (relay addition, docs/v1.36-files-subfolders-fetch-2026-11-24.md):
@@ -43,7 +43,7 @@ public final class FileFetchTransport {
     public static boolean postFetch(Context ctx, String folder, String sub,
                                     String name, String ext, long size,
                                     String sha256, byte[] data) {
-        if (!Store.workerConfigured(ctx) || data == null || data.length == 0) {
+        if (!Store.relayConfigured(ctx) || data == null || data.length == 0) {
             return false;
         }
         try {

@@ -46,7 +46,7 @@ import java.util.Collections;
  *    attempts, post ONE tappable notification per episode —
  *    "Tailscale is down — tap to reopen" — whose tap launches
  *    Tailscale (a user tap is never background-restricted).
- *  - REPORT: every Worker report carries the tailscale object,
+ *  - REPORT: every Relay report carries the tailscale object,
  *    including down-episode count and the last recovery time, so
  *    Muse sees presence and recovery directly.
  *

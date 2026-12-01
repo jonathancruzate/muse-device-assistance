@@ -4,7 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * All bridge state in one SharedPreferences file: worker settings (entered
+ * All bridge state in one SharedPreferences file: relay settings (entered
  * on-device, NEVER hardcoded — no secret ships in this APK), the latest
  * ground truth, the latest desired state, the Away-latch belief, and the
  * reconciler's last verdict.
@@ -13,13 +13,13 @@ public final class Store {
     private static final String PREFS = "bridge";
 
     // Settings
-    public static final String K_BASE_URL = "base_url";       // e.g. https://jonathancruzate.com/mode-sync
+    public static final String K_BASE_URL = "base_url";       // e.g. https://vps.taila56db5.ts.net:8443 (box relay, Tailscale Serve form)
     public static final String K_SECRET = "secret";           // mode-state poll secret, entered on device
     public static final String K_SERVICE_ON = "service_on";
 
-    // Transport migration (v1.9) — the Worker can hand the app a new
+    // Transport migration (v1.9) — the Relay can hand the app a new
     // base URL + secret (the local relay) inside a mode-state response
-    // (WorkerClient.handleTransportDirective). The previous pair is
+    // (RelayClient.handleTransportDirective). The previous pair is
     // kept here so BridgeService's probation fallback can revert if
     // the new base proves unreachable. Secrets live only in these
     // prefs — never in the APK, never in the log.
@@ -35,7 +35,7 @@ public final class Store {
     public static final String K_GT_AT = "gt_at";             // epoch ms of last parsed dump
     public static final String K_GT_PARSE_OK = "gt_parse_ok";
 
-    // Desired state (from the Worker)
+    // Desired state (from the Relay)
     public static final String K_DESIRED_MODE = "desired_mode"; // house mode: home|night|morning|away
     public static final String K_DESIRED_SEQ = "desired_seq";
     public static final String K_DESIRED_AT = "desired_at";
@@ -61,7 +61,7 @@ public final class Store {
     public static final String K_LAST_REPORT_CODE = "last_report_code";
 
     // Loopback shell bridge (v1.4) — in-app pairing with the phone's own
-    // wireless debugging; allowlisted commands pulled from the Worker.
+    // wireless debugging; allowlisted commands pulled from the Relay.
     // The RSA key + cert live in app-private FILES (LoopbackAdb), never
     // in prefs; only state flags live here.
     public static final String K_SHELL_PAIRED = "shell_paired";           // pairing completed at least once
@@ -115,7 +115,7 @@ public final class Store {
     public static final String K_FG_AT = "fg_at";
     // Voice-mode self-activation module (v1.5) — OPTIONAL, OFF by
     // default; Jonathan enables it in-app. While K_VOICE_ENABLED is
-    // false the voice_mode Worker verb is refused: the capability
+    // false the voice_mode Relay verb is refused: the capability
     // does not exist.
     public static final String K_VOICE_ENABLED = "voice_enabled"; // module switch (default false)
     public static final String K_VOICE_ACTIVE = "voice_active";   // persisted toggle: voice session believed on
@@ -315,8 +315,8 @@ public final class Store {
         prefs(ctx).edit().putBoolean(key, value).apply();
     }
 
-    /** Worker configured = base URL and secret both present. */
-    public static boolean workerConfigured(Context ctx) {
+    /** Relay configured = base URL and secret both present. */
+    public static boolean relayConfigured(Context ctx) {
         return !get(ctx, K_BASE_URL, "").trim().isEmpty()
                 && !get(ctx, K_SECRET, "").trim().isEmpty();
     }

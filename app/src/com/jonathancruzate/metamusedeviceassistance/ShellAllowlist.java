@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
  *
  * Design rule (see docs/loopback-shell-bridge-v1.4-design-2026-11-04.md):
  * the bridge NEVER executes a free-form shell string. A command pulled
- * down the Worker channel is a structured request {template, args[]}
+ * down the Relay channel is a structured request {template, args[]}
  * matched against the fixed template table below. Each template is an
  * argv array with typed slots; there is no shell interpretation at any
  * point (the ADB shell service receives the joined argv exactly as
@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
  * This class is deliberately free of Android dependencies so the gate
  * can be unit-tested on a plain JVM (tests: tools/ShellAllowlistTest).
  * Adding a template is a code change + review, never a config change —
- * the Worker cannot widen the allowlist.
+ * the Relay cannot widen the allowlist.
  */
 public final class ShellAllowlist {
 

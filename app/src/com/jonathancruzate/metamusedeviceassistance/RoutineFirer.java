@@ -32,7 +32,7 @@ import org.json.JSONObject;
  * The app never hand-builds a routine intent.
  *
  * Phone profile only: ShellBridge/NativeCommands reach this class
- * through the native gate, WorkerClient attaches the snapshot
+ * through the native gate, RelayClient attaches the snapshot
  * only on the phone profile, and MainActivity renders the link
  * section only on the phone profile.
  */
