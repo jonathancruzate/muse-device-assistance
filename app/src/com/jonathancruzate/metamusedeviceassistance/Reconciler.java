@@ -3,10 +3,14 @@ package com.jonathancruzate.metamusedeviceassistance;
 import android.content.Context;
 
 /**
- * The reconciler — in v1.0.0 it runs in SHADOW mode: it evaluates desired
- * (from the Relay) against observed (notification ground truth), produces
- * the verified-ack decision and the drift plan, and LOGS what Phase 2
- * actuation would do. It NEVER fires a routine in this version.
+ * The reconciler — it evaluates desired (from the Relay) against
+ * observed (notification ground truth), produces the verified-ack
+ * decision and, on drift, the plan. Since v1.40.0 the plan is LIVE:
+ * Actuation.java executes it one verified step per bridge cycle
+ * through the RoutineFirer, and this app is the single phone-mode
+ * writer (mode-sync.sh publishes desired state only). The v1.0.0–
+ * v1.39.x shadow era — evaluate, plan, report, never fire — ended at
+ * Jonathan's order of 2026-12-02.
  *
  * Jonathan's rules, encoded literally (phone-automations skill):
  *  - Matched real Modes clear each other: fire the TARGET mode directly.
@@ -23,7 +27,7 @@ public final class Reconciler {
 
     public static final class Verdict {
         public String state;   // in_sync | drift | unknown
-        public String plan;    // shadow plan when drift, else ""
+        public String plan;    // live plan text when drift, else ""
     }
 
     private Reconciler() {}
@@ -114,7 +118,7 @@ public final class Reconciler {
                 v.plan = "";
             } else {
                 v.state = "drift";
-                v.plan = "fire Switch Away mode once to latch Away (shadow: not fired)";
+                v.plan = "fire Switch Away mode once to latch Away";
             }
             return finish(ctx, v);
         }
@@ -124,7 +128,7 @@ public final class Reconciler {
             if (awayLatched) {
                 v.state = "drift";
                 v.plan = "mode already " + target + " but the Away latch is also running: "
-                        + "toggle Switch Away OFF once (shadow: not fired)";
+                        + "toggle Switch Away OFF once";
             } else {
                 v.state = "in_sync";
                 v.plan = "";
@@ -146,7 +150,7 @@ public final class Reconciler {
         }
         plan.append("fire ").append(target == null ? desired : target)
             .append(" directly (matched Modes clear each other); ")
-            .append("then verify against a fresh dump (shadow: not fired)");
+            .append("then verify against a fresh dump");
         v.state = "drift";
         v.plan = plan.toString();
         return finish(ctx, v);

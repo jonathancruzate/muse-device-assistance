@@ -393,8 +393,11 @@ are the same document — update both in the same handling, always.
 - MacroDroid's command path is a third-party cloud relay + FCM and its
   "ack" fires because the macro ran — unconditional by construction.
   The bridge's ack is **true only when observed state matches desired
-  state**. Never treat a drift or unknown report as a success, and
-  never treat a shadow plan as an executed action.
+  state**. Never treat a drift or unknown report as a success.
+  Since v1.40.0 the plan executes on-device; never treat a plan
+  as executed without the report's actuation evidence — the
+  `decision` and the `last_fire` outcome in the following
+  reports are the only proof a step fired and verified.
 - Ground truth is read on-device from the Modes and Routines app's own
   "Device Status" dump notifications (the same dump text the
   server-side system already treats as ground truth). The dump is a
@@ -466,8 +469,9 @@ string when drifted. Jonathan's rules, encoded literally: matched
 Modes clear each other (fire the target directly); Away is a routine
 latch, not a Mode (toggle it off before a non-away target, never
 blind); a mode active without its switch routine running is a drifted
-latch (toggle on→off to clear, then start the target). In shadow the
-plan is logged/reported only.
+latch (toggle on→off to clear, then start the target). Since
+v1.40.0 the plan also executes — one verified step per bridge
+cycle (see the Phase 2 section's v1.40.0 note).
 
 **Status set (`StatusProducer`, in every report's `status` object):**
 `battery_pct`, `charging`, `power_save` (**boolean only**),
@@ -580,6 +584,31 @@ every recovery needed manual phone-side steps.
 
 ## Phase 2 actuation — shipped DISARMED (v1.3.0 machinery; all house modes since v1.8.0)
 
+**v1.40.0 (2026-12-02) — actuation is LIVE again, rebuilt on the
+v1.35 RoutineFirer.** At Jonathan's order ("Muse device
+Assistance should not be in shadow mode anymore") the shadow era
+ended: a new `Actuation` engine executes the Reconciler's plan —
+one verified step per 60s bridge cycle, in the plan's own order
+(drifted-latch ON then OFF across cycles, Away-latch OFF as its
+own step, then the target mode's routine), behind fail-closed
+gates (fresh <30 min parse-ok ground truth; desired unchanged
+since the plan was made — the plan is computed once per desired
+seq and persisted, and completed steps never repeat for a seq;
+the step's routine linked, else typed blocked; a step whose
+effect is already observed advances without firing; every fire
+verified against the next fresh ground truth and resolved
+verified / not_engaged (3 verify cycles, then the plan blocks
+for that seq — never blind-retried) / superseded / blocked).
+There is **no arm switch**: the app is armed by design, and the
+server side stands down in the same cutover (mode-sync.sh
+`PHONE_ACTUATOR=reconciler`; the default flip is held until the
+Fold8's first v1.40.0 report verifies — see the build record), so
+the app is the single phone-mode writer. The v1.3–v1.8 machinery
+described in this section is HISTORY (removed in v1.23.0); the
+v1.40 engine is a new implementation of the same discipline on
+the capture-based firer. Record:
+`docs/v1.40-actuation-live-2026-12-02.md`.
+
 The first rung of replacing MacroDroid's mode macros: the bridge can
 fire a routine itself — behind gates, **OFF by default**. v1.3.0
 shipped it night-only; **v1.8.0 (2026-11-09) generalized the gate to
@@ -621,17 +650,20 @@ assuming it; never assume it changed, and never assume it didn't.
   and is **never auto-retried for the same sequence**. (v1.3.0's
   original scope was night-only with the Away latch blocking
   outright; the gates above supersede it.)
-- **Shadow evidence (v1.8.0, in every report's `actuation`
-  object):** `armed`, `linked` (routine name per mode, `""` = not
-  linked), `shadow` — the latest cycle's decision `{seq, desired,
-  observed, verdict, armed, action, step, target, routine,
-  reason}` where action ∈ none / would_fire / fired /
-  awaiting_verify / blocked — `last_fire` with its outcome
-  (pending / verified / not_engaged / superseded), and a capped
-  `history` of decision changes. It is produced armed or not, so
-  the shadow diff against MacroDroid Mode Poll (tracked:
-  goal_2b6213617252) needs no arming: compare the report's
-  decisions against observed ground truth per mode change.
+- **Actuation evidence (v1.8.0 origin; live form since
+  v1.40.0, in every report's `actuation` object):** `armed`
+  (true by design since v1.40.0 — no arm switch), `linked`
+  (routine name per mode, `""` = not linked), `decision` — the
+  latest cycle's decision `{seq, desired, observed, verdict,
+  armed, action, step, target, routine, reason}` where action ∈
+  none / fired / awaiting_verify / blocked (v1.23–v1.39 builds
+  sent the same object under the key `shadow`, with action
+  `would_fire` while disarmed; the relay sanitizer accepts the
+  legacy key on read and stores `decision`) — `last_fire` with
+  its outcome (pending / verified / not_engaged / superseded /
+  blocked), and a capped `history` of decision changes. This is
+  the execution record: a step counts as done only when its
+  outcome here says so.
 - **Gates to live firing, in order** (runbook:
   `docs/phase2-actuation-2026-11-03.md`): (1) **Link Night — Jonathan,
   at the phone** (~30 s: "Link routine: Night (Switch Sleep mode)" →
@@ -675,12 +707,14 @@ bridge**. Useful UI controls Muse may direct Jonathan to, or read
 state from: **Refresh status** (ground truth vs desired, verdict,
 plan, last-report HTTP code, battery-unrestricted state), **Sync now**
 (fetch desired + post a `manual` report), **Rediscover ADB endpoint**,
-the ADB self-heal checkbox, the Phase 2 section (arm checkbox, link
-buttons, test-fire, linked/armed/last-fired-seq status), and the log
-tail. The foreground notification mirrors the live line: observed mode
-· desired · verdict · `(shadow — observing only)` or
-`(Phase 2 ARMED)` (v1.8.0 wording; pre-v1.8 builds read
-`(Phase 2 ARMED — night only)`).
+the ADB self-heal checkbox, the Routine firing section (link
+buttons, test-fire, linked status — the v1.3–v1.8 Phase 2 arm
+checkbox is gone; since v1.40.0 actuation is live by design),
+and the log tail. The foreground notification mirrors the live
+line: observed mode · desired · verdict · `(actuation live)`
+(v1.40.0 wording; v1.23–v1.39 builds read
+`(shadow — observing only)`, the v1.3–v1.8 builds
+`(Phase 2 ARMED)`).
 
 **Checking state (Muse's read path, in order).**
 

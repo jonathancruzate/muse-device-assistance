@@ -23,7 +23,7 @@ import java.util.Locale;
 /**
  * Setup + status screen. Sections: Phase 0 probe, relay settings
  * (secret entered here, on-device only), ground truth vs desired with
- * the reconciler's verdict and shadow plan, service controls, and the
+ * the reconciler's verdict and live plan, service controls, and the
  * on-device log tail.
  */
 public class MainActivity extends Activity {
@@ -92,8 +92,9 @@ public class MainActivity extends Activity {
         }
         TextView sub = new TextView(this);
         sub.setText("Control plane that complements MacroDroid: ground truth, "
-                + "verified acks, drift plans. Shadow by design — the bridge "
-                + "observes and reports only; it never fires routines.");
+                + "verified acks, drift plans. Live by design — on drift the "
+                + "bridge fires the linked Samsung routines itself, one "
+                + "verified step per cycle; it is the phone's only mode writer.");
         root.addView(sub);
 
         stateView = new TextView(this);
@@ -113,7 +114,7 @@ public class MainActivity extends Activity {
                 i.setData(Uri.parse("package:" + getPackageName()));
                 startActivity(i);
             } catch (Exception e) {
-                Toast.makeText(this, "Open Battery settings manually for this app",
+                Toast.makeText(this, "Open battery settings manually for this app",
                         Toast.LENGTH_LONG).show();
             }
         }));
@@ -266,7 +267,7 @@ public class MainActivity extends Activity {
                 + "Movies, Music): list, hash, move between folders, "
                 + "file loose downloads by type, and trash — trash is a "
                 + "MOVE to .muse-trash, never a permanent delete. The "
-                + "one-time switch is Android's All Files Access grant "
+                + "one-time switch is Android's all files access grant "
                 + "below; without it every file command refuses.");
         root.addView(filesHint);
 
@@ -274,7 +275,7 @@ public class MainActivity extends Activity {
         filesView.setTextIsSelectable(true);
         root.addView(filesView);
 
-        root.addView(button("Grant All Files Access", v -> {
+        root.addView(button("Grant all files access", v -> {
             try {
                 Intent i = new Intent(
                         Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
@@ -285,7 +286,7 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(
                             Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
                 } catch (Exception e2) {
-                    toast("Could not open All Files Access settings");
+                    toast("Could not open all files access settings");
                 }
             }
         }));
@@ -542,7 +543,7 @@ public class MainActivity extends Activity {
         // explicit routine_fire relay command (RoutineFirer).
         // There is deliberately NO test-fire button and NO arm
         // switch here: the v1.23 removal happened because the old
-        // Phase 2 section's machinery auto-fired. Phone only.
+        // Routine firing section (v1.35 links; v1.40 live reconciler). Phone only.
         if (!DeviceProfile.isTv(this) && !DeviceProfile.isDuo(this)) {
             TextView rfLabel = new TextView(this);
             rfLabel.setText("\nRoutine firing (link once, Muse fires by command)");
@@ -552,9 +553,12 @@ public class MainActivity extends Activity {
             TextView rfHint = new TextView(this);
             rfHint.setText("Tap Link for a key, then pick the Samsung routine that "
                     + "key should fire. The app stores Samsung's own shortcut "
-                    + "for it and replays it only when Muse sends an explicit "
-                    + "routine_fire command. Nothing here fires on its own: "
-                    + "no polling, no schedule, no arm switch.");
+                    + "for it and replays it when Muse sends an explicit "
+                    + "routine_fire command. Since v1.40 the four house modes "
+                    + "(home, sleep, morning, away) also fire from the bridge's "
+                    + "own reconciler: on drift it runs the plan one verified "
+                    + "step per cycle, and this app is the phone's only mode "
+                    + "writer. Every other key fires only by explicit command.");
             root.addView(rfHint);
 
             rfView = new TextView(this);
@@ -582,7 +586,7 @@ public class MainActivity extends Activity {
         pluginsLabel.setPadding(0, (int) VdsUi.dp(this, 16), 0, 0);
         root.addView(pluginsLabel);
         TextView pluginsHint = VdsUi.text(this,
-                "Device Assistance plugins live in their own apps and never "
+                "Muse Device Assistance plugins live in their own apps and never "
                         + "appear in the app drawer. Open one to manage its "
                         + "settings; uninstall fires the system uninstall flow.",
                 13, 400, VdsUi.textSecondary(this));
@@ -604,11 +608,13 @@ public class MainActivity extends Activity {
                 + "device to Muse as they happen — no pulling. OFF means "
                 + "not registered, not read, not pushed. All default OFF "
                 + "except Mode reconcile (the bridge's existing loop). "
-                + "Live since v1.7: Notifications, Low Battery, Calendar, "
-                + "Contacts, Messages, Phone dialer, and Call Log. "
+                + "Live since v1.7: Notifications, Calendar, Contacts, "
+                + "Messages, Phone dialer, and Call log. "
                 + "(The Health Connect channel was removed in v1.12 — "
                 + "health data flows through the Health Connect "
-                + "connector.) On TV every channel is gated off.");
+                + "connector — and the Low Battery channel in v1.33: "
+                + "battery decisions belong to the battery guardian.) "
+                + "On TV every channel is gated off.");
         root.addView(pushHint);
 
         pushView = new TextView(this);
@@ -880,18 +886,21 @@ public class MainActivity extends Activity {
         sb.append("Bridge service: ")
           .append(Store.getBool(this, Store.K_SERVICE_ON, false) ? "ON" : "OFF").append('\n');
         sb.append("Relay configured: ").append(Store.relayConfigured(this)).append('\n');
-        sb.append("\nGROUND TRUTH (from Modes and Routines notifications)\n");
+        sb.append("\nGround truth (from Modes and Routines notifications)\n");
         sb.append("Current mode: ").append(Store.get(this, Store.K_GT_MODE, "—")).append('\n');
         sb.append("Running: ").append(Store.get(this, Store.K_GT_RUNNING, "—")).append('\n');
         sb.append("Last dump: ").append(gtAt == 0 ? "never" : fmt.format(new Date(gtAt)))
           .append(" · parse ok: ").append(Store.getBool(this, Store.K_GT_PARSE_OK, false)).append('\n');
-        sb.append("\nDESIRED (from relay)\n");
+        sb.append("\nDesired (from relay)\n");
         sb.append("Mode: ").append(Store.get(this, Store.K_DESIRED_MODE, "—"))
           .append(" · seq ").append(Store.getLong(this, Store.K_DESIRED_SEQ, -1))
           .append(" · fetched ").append(desiredAt == 0 ? "never" : fmt.format(new Date(desiredAt)))
           .append('\n');
-        sb.append("\nVERDICT: ").append(v.state).append('\n');
+        sb.append("\nVerdict: ").append(v.state).append('\n');
         if (v.plan != null && !v.plan.isEmpty()) sb.append("Plan: ").append(v.plan).append('\n');
+        if (!DeviceProfile.isTv(this) && !DeviceProfile.isDuo(this)) {
+            sb.append(Actuation.uiState(this));
+        }
         sb.append("Last report: ").append(reportAt == 0 ? "never"
                 : fmt.format(new Date(reportAt)) + " (HTTP " + reportCode + ")").append('\n');
 

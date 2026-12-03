@@ -85,7 +85,7 @@ public class LocalChannel extends ContentProvider {
         Store.put(ctx, Store.K_LC_TOKEN, "");
         Store.put(ctx, Store.K_LC_PENDING_TOKEN, "");
         Store.put(ctx, Store.K_LC_PENDING_UNTIL, 0L);
-        BridgeLog.log(ctx, "LOCAL", "pairing revoked from Device Assistance");
+        BridgeLog.log(ctx, "LOCAL", "pairing revoked from Muse Device Assistance");
     }
 
     public static String statusText(Context ctx) {

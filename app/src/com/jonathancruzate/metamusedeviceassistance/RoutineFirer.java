@@ -17,12 +17,20 @@ import org.json.JSONObject;
  * The v1.23 removal (docs/v1.23-actuation-removal-2026-11-13.md)
  * deleted the old module because Actuation auto-fired on
  * desired-poll drift and double-fired against mode-sync.sh. This
- * revival carries NONE of that machinery: there is no reconciler
- * hook, no desired-poll check, no arm switch, and no automatic
- * firing of any kind. A routine fires ONLY when an explicit
- * `routine_fire <key>` relay command passes the ShellAllowlist
- * native gate and lands here, or when Jonathan taps a link button
- * in MainActivity (linking only, never firing).
+ * v1.35 revival carried NONE of that machinery: no reconciler
+ * hook, no desired-poll check, no arm switch, no automatic firing
+ * of any kind — a routine fired ONLY on an explicit
+ * `routine_fire <key>` relay command, or a MainActivity link tap
+ * (linking only, never firing).
+ *
+ * v1.40.0 adds the second caller, deliberately: Actuation.java
+ * (the reconciler's live executor) fires the four house-mode keys
+ * (home, sleep, morning, away) on drift, one verified step per
+ * bridge cycle, under its fail-closed gates. The v1.23 double-fire
+ * cannot recur: mode-sync.sh's phone-mode firing leg was stood
+ * down in the same handling, so this app is the only phone-mode
+ * writer. The explicit `routine_fire <key>` command surface is
+ * unchanged.
  *
  * Samsung signature-gates the direct Modes/Routines APIs, so
  * firing is capture-based, exactly as before: linking runs

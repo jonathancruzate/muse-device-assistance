@@ -1,4 +1,6 @@
 import com.jonathancruzate.metamusedeviceassistance.ShellAllowlist;
+import com.jonathancruzate.metamusedeviceassistance.Actuation;
+import com.jonathancruzate.metamusedeviceassistance.Reconciler;
 import java.util.*;
 public class ShellAllowlistTest {
   static int fails=0;
@@ -678,6 +680,131 @@ public class ShellAllowlistTest {
             "camera_snap has no shell form");
     expect(!ShellAllowlist.check("camera_status", List.of()).allowed,
             "camera_status has no shell form");
+
+    // ---- v1.40 actuation: plan shape, step order, gate logic ----
+    // The pure half of Actuation (planSteps / routineKeyForStep /
+    // stepEffectObserved) runs on a plain JVM; the Android glue
+    // (Store, RoutineFirer.fire) is covered by the typed gate code
+    // paths and the live report read-back, same split as v1.38's
+    // camera executor refusals.
+
+    // In-sync states plan nothing.
+    expect(Actuation.planSteps("home", "Home", "At Home").isEmpty(),
+            "act plan: home in sync -> no steps");
+    expect(Actuation.planSteps("away", "Home", "Switch Away mode").isEmpty(),
+            "act plan: away latched -> no steps");
+    expect(Actuation.planSteps("", "Home", "").isEmpty(),
+            "act plan: no desired -> no steps");
+
+    // Plain drift: fire the target directly (matched Modes clear
+    // each other) — night maps to the Sleep target.
+    expect(Actuation.planSteps("night", "Home", "At Home")
+                    .equals(List.of("fire:night")),
+            "act plan: night drift from Home -> [fire:night]");
+    expect(Actuation.planSteps("morning", "Sleep", "Switch Sleep mode")
+                    .equals(List.of("fire:morning")),
+            "act plan: morning drift from Sleep -> [fire:morning]");
+
+    // Away target unlatched: the latch fire only.
+    expect(Actuation.planSteps("away", "Home", "At Home")
+                    .equals(List.of("fire:away")),
+            "act plan: away unlatched -> [fire:away]");
+
+    // Target engaged but Away latch co-running: latch clear is its
+    // own single step, nothing else.
+    expect(Actuation.planSteps("home", "Home", "At Home, Switch Away mode")
+                    .equals(List.of("away_off")),
+            "act plan: home + away latch -> [away_off] only");
+
+    // Away-latch ordering: the latch clear precedes the target fire.
+    expect(Actuation.planSteps("night", "Home", "At Home, Switch Away mode")
+                    .equals(List.of("away_off", "fire:night")),
+            "act plan: away latch clears BEFORE target fire");
+
+    // Drifted latch: mode reads active, its switch routine is NOT
+    // running — toggle ON then OFF (in that order), then the target.
+    expect(Actuation.planSteps("home", "Sleep", "")
+                    .equals(List.of("latch_on:Sleep", "latch_off:Sleep", "fire:home")),
+            "act plan: drifted Sleep latch -> ON, OFF, then fire home");
+    // Engaged Sleep (switch running) is NOT a drifted latch.
+    expect(Actuation.planSteps("home", "Sleep", "Switch Sleep mode")
+                    .equals(List.of("fire:home")),
+            "act plan: engaged Sleep -> no latch steps");
+    // Full stack: drifted latch + away latch + target, in order.
+    expect(Actuation.planSteps("morning", "Sleep", "Switch Away mode")
+                    .equals(List.of("latch_on:Sleep", "latch_off:Sleep",
+                            "away_off", "fire:morning")),
+            "act plan: latch clear, away clear, target — exact order");
+
+    // Step -> routine key mapping (house vocabulary + latch modes).
+    expect("sleep".equals(Actuation.routineKeyForStep("fire:night")),
+            "act key: fire:night -> sleep");
+    expect("home".equals(Actuation.routineKeyForStep("fire:home")),
+            "act key: fire:home -> home");
+    expect("morning".equals(Actuation.routineKeyForStep("fire:morning")),
+            "act key: fire:morning -> morning");
+    expect("away".equals(Actuation.routineKeyForStep("fire:away")),
+            "act key: fire:away -> away");
+    expect("away".equals(Actuation.routineKeyForStep("away_off")),
+            "act key: away_off -> away (toggle)");
+    expect("sleep".equals(Actuation.routineKeyForStep("latch_on:Sleep")),
+            "act key: latch_on:Sleep -> sleep");
+    expect("sleep".equals(Actuation.routineKeyForStep("latch_off:Sleep")),
+            "act key: latch_off:Sleep -> sleep");
+    expect("home".equals(Actuation.routineKeyForStep("latch_off:Home")),
+            "act key: latch_off:Home -> home");
+    expect(Actuation.routineKeyForStep("fire:bogus") == null,
+            "act key: bogus house mode -> null (typed block)");
+    expect(Actuation.routineKeyForStep("latch_on:Bogus") == null,
+            "act key: bogus latch mode -> null (typed block)");
+    expect(Actuation.routineKeyForStep("bogus") == null,
+            "act key: unknown step -> null (typed block)");
+
+    // Step effects against ground truth (the verify + the
+    // never-re-fire gate share this predicate).
+    expect(Actuation.stepEffectObserved("fire:night", "Sleep", "Switch Sleep mode"),
+            "act effect: fire:night observed when Sleep engaged");
+    expect(!Actuation.stepEffectObserved("fire:night", "Home", "At Home"),
+            "act effect: fire:night NOT observed at Home");
+    expect(Actuation.stepEffectObserved("fire:away", "Home", "Switch Away mode"),
+            "act effect: fire:away observed when latch running");
+    expect(!Actuation.stepEffectObserved("fire:away", "Home", "At Home"),
+            "act effect: fire:away NOT observed without latch");
+    expect(Actuation.stepEffectObserved("away_off", "Home", "At Home"),
+            "act effect: away_off observed when latch gone");
+    expect(!Actuation.stepEffectObserved("away_off", "Home", "Switch Away mode"),
+            "act effect: away_off NOT observed while latch runs");
+    expect(Actuation.stepEffectObserved("latch_on:Sleep", "Sleep", "Switch Sleep mode"),
+            "act effect: latch_on observed when switch runs");
+    expect(!Actuation.stepEffectObserved("latch_on:Sleep", "Sleep", ""),
+            "act effect: latch_on NOT observed when switch absent");
+    expect(Actuation.stepEffectObserved("latch_off:Sleep", "None", ""),
+            "act effect: latch_off observed when switch gone and mode cleared");
+    expect(!Actuation.stepEffectObserved("latch_off:Sleep", "Sleep", ""),
+            "act effect: latch_off NOT observed while mode still reads active");
+    expect(!Actuation.stepEffectObserved("latch_off:Sleep", "None", "Switch Sleep mode"),
+            "act effect: latch_off NOT observed while switch still runs");
+
+    // Plan signature: stable for identical plans, distinct when the
+    // desired or the steps differ (per-seq idempotence bookkeeping).
+    expect(Actuation.sigOf("night", List.of("away_off", "fire:night"))
+                    .equals(Actuation.sigOf("night", List.of("away_off", "fire:night"))),
+            "act sig: identical plans share a signature");
+    expect(!Actuation.sigOf("night", List.of("fire:night"))
+                    .equals(Actuation.sigOf("night", List.of("away_off", "fire:night"))),
+            "act sig: different step lists differ");
+    expect(!Actuation.sigOf("home", List.of("fire:home"))
+                    .equals(Actuation.sigOf("night", List.of("fire:home"))),
+            "act sig: different desired differs");
+
+    // The reconciler's own observed-mode resolution the planner
+    // consumes (field-2 routine-held signature, latch never a mode).
+    expect("Sleep".equals(Reconciler.resolveObservedMode("None", "Switch Sleep mode")),
+            "act resolve: running list names Sleep");
+    expect("Home".equals(Reconciler.resolveObservedMode("None", "Switch Away mode, At Home")),
+            "act resolve: away latch never resolves a mode");
+    expect("Home".equals(Reconciler.resolveObservedMode("Home", "")),
+            "act resolve: field 1 authority");
 
     System.out.println(fails==0?"ALL_PASS":"FAILURES:"+fails);
   }

@@ -20,11 +20,15 @@ import android.os.IBinder;
  * dies, the server sees silence with a last-known state, instead of
  * discovering it during an incident.
  *
- * SHADOW MODE, permanently: the service observes, verifies, plans,
- * and reports — it NEVER fires. The Phase 2 actuation machinery
- * (v1.3.0–v1.22.0) was removed in v1.23.0 after its armed in-app
- * firing double-toggled the same Samsung Switch routines that
- * mode-sync.sh fires; mode-sync.sh is the only phone-mode writer.
+ * LIVE ACTUATION (v1.40.0, Jonathan's order 2026-12-02 — the end of
+ * shadow mode): each cycle, after the reconciler evaluates,
+ * Actuation executes a drift plan one verified step per cycle
+ * through the RoutineFirer. The Phase 2 machinery (v1.3.0–v1.22.0)
+ * was removed in v1.23.0 after its armed firing double-toggled the
+ * same Samsung Switch routines mode-sync.sh fired; v1.40.0 returns
+ * actuation WITH the other writer stood down in the same handling —
+ * mode-sync.sh publishes desired state to the relay and no longer
+ * fires the phone, so this app is the only phone-mode writer.
  */
 public class BridgeService extends Service {
     private static final String CHANNEL = "bridge";
@@ -36,6 +40,7 @@ public class BridgeService extends Service {
     private Handler handler;
     private long lastReportedGtAt = -1;
     private String lastReportedVerdict = "";
+    private String lastReportedActSig = "";
     private PushObservers pushObservers;
 
     // v1.27: command fetch/execute lives on its OWN thread with a
@@ -235,6 +240,10 @@ public class BridgeService extends Service {
                 // cycle's reports or push again.
             }
             Reconciler.Verdict v = Reconciler.evaluate(this);
+            // v1.40: live actuation — on drift, execute the plan one
+            // verified step per cycle (Actuation owns the gates; it
+            // self-gates off TV/Duo, where evaluate returns unknown).
+            if (!tv && !duo) Actuation.tick(this);
             // v1.6 push channels: retry of any queued push payloads
             // (no-op when the queue is empty), gated off on TV inside
             // PushChannels/PushClient. (The v1.6 Low Battery crossing
@@ -250,7 +259,12 @@ public class BridgeService extends Service {
             }
             long gtAt = Store.getLong(this, Store.K_GT_AT, 0);
             long lastReport = Store.getLong(this, Store.K_LAST_REPORT_AT, 0);
-            boolean changed = gtAt != lastReportedGtAt || !v.state.equals(lastReportedVerdict);
+            // v1.40: an actuation step/verdict change is report-worthy
+            // on its own, so fires and their outcomes land promptly
+            // instead of waiting for the 15 min heartbeat.
+            String actSig = (tv || duo) ? "" : Actuation.signature(this);
+            boolean changed = gtAt != lastReportedGtAt || !v.state.equals(lastReportedVerdict)
+                    || !actSig.equals(lastReportedActSig);
             boolean heartbeatDue = System.currentTimeMillis() - lastReport > HEARTBEAT_MS;
             if (configured && (changed || heartbeatDue)) {
                 reportAttempted = true;
@@ -258,6 +272,7 @@ public class BridgeService extends Service {
                 if (reportOk) {
                     lastReportedGtAt = gtAt;
                     lastReportedVerdict = v.state;
+                    lastReportedActSig = actSig;
                 }
             }
             // v1.9 transport probation: within 24 h of a transport
@@ -297,7 +312,7 @@ public class BridgeService extends Service {
                 Store.get(this, Store.K_GT_MODE, "?"), Store.get(this, Store.K_GT_RUNNING, ""));
         String desired = Store.get(this, Store.K_DESIRED_MODE, "?");
         String text = "Mode: " + mode + " · Desired: " + desired + " · " + v.state
-                + " (shadow — observing only)";
+                + " (actuation live)";
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) nm.notify(1, statusNotification(text));
     }

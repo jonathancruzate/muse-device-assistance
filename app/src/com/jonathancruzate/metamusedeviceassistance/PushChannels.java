@@ -67,7 +67,7 @@ public final class PushChannels {
             Store.K_PUSH_DIALER, Store.K_PUSH_DIALER_CURSOR,
             Store.K_PUSH_DIALER_LAST_PUSH, Store.K_PUSH_DIALER_LAST_ERROR, false);
     public static final Channel CALL_LOG = new Channel(
-            "call_log", "Call Log", "phone-calllog",
+            "call_log", "Call log", "phone-calllog",
             Store.K_PUSH_CALL_LOG, Store.K_PUSH_CALL_LOG_CURSOR,
             Store.K_PUSH_CALL_LOG_LAST_PUSH, Store.K_PUSH_CALL_LOG_LAST_ERROR, false);
     // v1.12: the Health Connect channel is REMOVED (Jonathan's order,

@@ -56,7 +56,46 @@ public final class Store {
 
     // Reconciler verdict
     public static final String K_VERDICT = "verdict";         // in_sync|drift|unknown
-    public static final String K_PLAN = "plan";               // shadow plan text when drift
+    public static final String K_PLAN = "plan";               // reconciler plan text when drift
+
+    // Actuation (v1.40) — the live plan-execution state Actuation.java
+    // owns: the stored plan for the current desired seq, the step
+    // awaiting verification, the per-seq block, the latest decision
+    // and last fire (the report's actuation object), and the capped
+    // decision history (JSON array string).
+    public static final String K_ACT_PLAN_SEQ = "act_plan_seq";
+    public static final String K_ACT_PLAN_MODE = "act_plan_mode";
+    public static final String K_ACT_PLAN_STEPS = "act_plan_steps"; // comma-joined step ids
+    public static final String K_ACT_PLAN_INDEX = "act_plan_index";
+    public static final String K_ACT_PENDING_STEP = "act_pending_step";
+    public static final String K_ACT_PENDING_KEY = "act_pending_key";
+    public static final String K_ACT_PENDING_SEQ = "act_pending_seq";
+    public static final String K_ACT_PENDING_DESIRED = "act_pending_desired";
+    public static final String K_ACT_PENDING_AT = "act_pending_at";
+    public static final String K_ACT_PENDING_CYCLES = "act_pending_cycles";
+    public static final String K_ACT_BLOCKED_SEQ = "act_blocked_seq";
+    public static final String K_ACT_BLOCKED_SIG = "act_blocked_sig";
+    public static final String K_ACT_BLOCKED_REASON = "act_blocked_reason";
+    public static final String K_ACT_DEC_AT = "act_dec_at";
+    public static final String K_ACT_DEC_SEQ = "act_dec_seq";
+    public static final String K_ACT_DEC_DESIRED = "act_dec_desired";
+    public static final String K_ACT_DEC_OBSERVED = "act_dec_observed";
+    public static final String K_ACT_DEC_VERDICT = "act_dec_verdict";
+    public static final String K_ACT_DEC_ACTION = "act_dec_action";
+    public static final String K_ACT_DEC_STEP = "act_dec_step";
+    public static final String K_ACT_DEC_TARGET = "act_dec_target";
+    public static final String K_ACT_DEC_ROUTINE = "act_dec_routine";
+    public static final String K_ACT_DEC_REASON = "act_dec_reason";
+    public static final String K_ACT_LF_SEQ = "act_lf_seq";
+    public static final String K_ACT_LF_DESIRED = "act_lf_desired";
+    public static final String K_ACT_LF_STEP = "act_lf_step";
+    public static final String K_ACT_LF_TARGET = "act_lf_target";
+    public static final String K_ACT_LF_ROUTINE = "act_lf_routine";
+    public static final String K_ACT_LF_AT = "act_lf_at";
+    public static final String K_ACT_LF_GT_AT = "act_lf_gt_at";
+    public static final String K_ACT_LF_OUTCOME = "act_lf_outcome";
+    public static final String K_ACT_LF_OUTCOME_AT = "act_lf_outcome_at";
+    public static final String K_ACT_HISTORY = "act_history";
     public static final String K_LAST_REPORT_AT = "last_report_at";
     public static final String K_LAST_REPORT_CODE = "last_report_code";
 

@@ -1,0 +1,563 @@
+package com.jonathancruzate.metamusedeviceassistance;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Actuation (v1.40.0) — the reconciler's live executor. This is the
+ * end of shadow mode (Jonathan's order, 2026-12-02: "Muse device
+ * Assistance should not be in shadow mode anymore").
+ *
+ * History, compressed: Phase 2 actuation (v1.3.0–v1.22.0) auto-fired
+ * on desired-poll drift and was removed in v1.23.0 after the
+ * Nov 10–13 double-fire failures — the armed app and mode-sync.sh
+ * both fired the same Samsung Switch routines. v1.35.0 revived
+ * firing as the command-driven RoutineFirer only. v1.40.0 wires the
+ * reconciler to that same RoutineFirer AND stands mode-sync.sh's
+ * phone-mode firing leg down in the same handling (it publishes
+ * desired state to the relay and nothing more), so this app is the
+ * single phone-mode writer and the double-fire is impossible by
+ * construction: one writer, one stored plan, one step per cycle.
+ *
+ * Discipline (fail-closed, every gate mandatory):
+ *  - Actuation runs once per 60 s bridge cycle, after
+ *    Reconciler.evaluate, and executes at most ONE step per cycle.
+ *  - On a drift verdict it computes the plan ONCE for the desired
+ *    seq, in the Reconciler's own step order: (a) drifted-latch
+ *    clear — toggle that mode's switch ON, then OFF, one action per
+ *    cycle; (b) the Away-latch clear as its own step; (c) fire the
+ *    target mode's routine. The stored plan governs until it
+ *    completes, blocks, or the desired state changes.
+ *  - A step fires only when ground truth is fresh (&lt;30 min) and
+ *    parse-ok, the desired state is unchanged since the plan was
+ *    made (same seq + mode), and the step's routine key is linked
+ *    in-app. An unlinked key is a typed block, never a fire.
+ *  - A step whose effect is already observed in ground truth is
+ *    advanced WITHOUT firing (a toggle fired at a state already in
+ *    effect would flip it off — the standing never-re-fire rule).
+ *  - After each fire, the NEXT cycle verifies the step's effect
+ *    against fresh ground truth and records the outcome in the
+ *    report's actuation object: verified / not_engaged (effect not
+ *    observed within 3 verify cycles — the plan blocks for that
+ *    seq; no blind re-fire of a toggle) / superseded (desired
+ *    changed mid-plan) / blocked (a gate or the fire itself
+ *    failed, typed reason kept).
+ *  - A completed step is never repeated for the same desired seq:
+ *    progress is the persisted plan index.
+ *
+ * House mode -> RoutineFirer key: home->home, night->sleep,
+ * morning->morning, away->away (the Switch Away latch fire).
+ */
+public final class Actuation {
+
+    static final long GT_FRESH_MS = 30 * 60 * 1000;
+    static final int VERIFY_CYCLES_MAX = 3;
+
+    private Actuation() {}
+
+    // ---- pure planning (no Android state; gate-suite tested) ----
+
+    public static boolean awayLatched(String gtRunning) {
+        return gtRunning != null && gtRunning.toLowerCase().contains("switch away");
+    }
+
+    /** Samsung mode name -> RoutineFirer registry key. */
+    public static String samsungKeyForMode(String samsungMode) {
+        if (samsungMode == null) return null;
+        if (samsungMode.equalsIgnoreCase("home")) return "home";
+        if (samsungMode.equalsIgnoreCase("sleep")) return "sleep";
+        if (samsungMode.equalsIgnoreCase("morning")) return "morning";
+        return null;
+    }
+
+    /** House mode -> RoutineFirer registry key. */
+    public static String houseKeyForMode(String houseMode) {
+        if (houseMode == null) return null;
+        switch (houseMode.toLowerCase()) {
+            case "home": return "home";
+            case "night": return "sleep";
+            case "morning": return "morning";
+            case "away": return "away";
+            default: return null;
+        }
+    }
+
+    /**
+     * The ordered step list for a drift, in the Reconciler's step
+     * order. Step ids: "latch_on:<SamsungMode>",
+     * "latch_off:<SamsungMode>", "away_off", "fire:<houseMode>".
+     * Mirrors Reconciler.evaluate's plan text exactly; an in-sync
+     * state yields an empty list.
+     */
+    public static List<String> planSteps(String desired, String effMode, String gtRunning) {
+        List<String> steps = new ArrayList<>();
+        if (desired == null || desired.isEmpty()) return steps;
+        String d = desired.toLowerCase();
+        boolean away = awayLatched(gtRunning);
+        if ("away".equals(d)) {
+            if (!away) steps.add("fire:away");
+            return steps;
+        }
+        String target = Reconciler.samsungModeFor(d);
+        if (target != null && effMode != null && target.equalsIgnoreCase(effMode)) {
+            if (away) steps.add("away_off");
+            return steps;
+        }
+        if (effMode != null && !effMode.isEmpty() && !"none".equalsIgnoreCase(effMode)
+                && !Reconciler.runningNamesMode(gtRunning, effMode)) {
+            steps.add("latch_on:" + effMode);
+            steps.add("latch_off:" + effMode);
+        }
+        if (away) steps.add("away_off");
+        steps.add("fire:" + d);
+        return steps;
+    }
+
+    /** Step id -> RoutineFirer registry key (null when none exists). */
+    public static String routineKeyForStep(String step) {
+        if (step == null) return null;
+        if (step.equals("away_off")) return "away";
+        if (step.startsWith("fire:")) return houseKeyForMode(step.substring(5));
+        if (step.startsWith("latch_on:")) return samsungKeyForMode(step.substring(9));
+        if (step.startsWith("latch_off:")) return samsungKeyForMode(step.substring(10));
+        return null;
+    }
+
+    /** The mode a step is about, for the report's target field. */
+    public static String targetOfStep(String step) {
+        if (step == null) return "";
+        if (step.equals("away_off")) return "Away";
+        if (step.startsWith("fire:")) {
+            String house = step.substring(5);
+            if ("away".equals(house)) return "Away";
+            String t = Reconciler.samsungModeFor(house);
+            return t == null ? house : t;
+        }
+        if (step.startsWith("latch_on:")) return step.substring(9);
+        if (step.startsWith("latch_off:")) return step.substring(10);
+        return "";
+    }
+
+    /** True when ground truth already shows this step's effect. */
+    public static boolean stepEffectObserved(String step, String effMode, String gtRunning) {
+        if (step == null) return false;
+        String eff = effMode == null ? "" : effMode;
+        if (step.equals("away_off")) return !awayLatched(gtRunning);
+        if (step.startsWith("latch_on:")) {
+            return Reconciler.runningNamesMode(gtRunning, step.substring(9));
+        }
+        if (step.startsWith("latch_off:")) {
+            String m = step.substring(10);
+            return !Reconciler.runningNamesMode(gtRunning, m) && !m.equalsIgnoreCase(eff);
+        }
+        if (step.startsWith("fire:")) {
+            String house = step.substring(5);
+            if ("away".equals(house)) return awayLatched(gtRunning);
+            String target = Reconciler.samsungModeFor(house);
+            return target != null && target.equalsIgnoreCase(eff);
+        }
+        return false;
+    }
+
+    public static String sigOf(String desired, List<String> steps) {
+        StringBuilder sb = new StringBuilder(desired == null ? "" : desired.toLowerCase());
+        for (String s : steps) sb.append('|').append(s);
+        return sb.toString();
+    }
+
+    // ---- live engine (Android glue) ----
+
+    /** One bridge cycle of actuation. Never throws. */
+    public static void tick(Context ctx) {
+        try {
+            tickInner(ctx);
+        } catch (Exception e) {
+            BridgeLog.log(ctx, "ACTUATION", "tick error: "
+                    + e.getClass().getSimpleName() + " " + e.getMessage());
+        }
+    }
+
+    private static void tickInner(Context ctx) {
+        if (DeviceProfile.isTv(ctx) || DeviceProfile.isDuo(ctx)) return;
+        long now = System.currentTimeMillis();
+        String desired = Store.get(ctx, Store.K_DESIRED_MODE, "");
+        long seq = Store.getLong(ctx, Store.K_DESIRED_SEQ, -1);
+        String verdict = Store.get(ctx, Store.K_VERDICT, "unknown");
+        String gtMode = Store.get(ctx, Store.K_GT_MODE, "");
+        String gtRunning = Store.get(ctx, Store.K_GT_RUNNING, "");
+        long gtAt = Store.getLong(ctx, Store.K_GT_AT, 0);
+        boolean parseOk = Store.getBool(ctx, Store.K_GT_PARSE_OK, false);
+        boolean gtFresh = parseOk && gtAt != 0 && (now - gtAt) <= GT_FRESH_MS;
+        String effMode = Reconciler.resolveObservedMode(gtMode, gtRunning);
+
+        // 1) A fired step awaiting verification owns this cycle:
+        //    verification is the cycle's one action.
+        String pendingStep = Store.get(ctx, Store.K_ACT_PENDING_STEP, "");
+        if (!pendingStep.isEmpty()) {
+            long pSeq = Store.getLong(ctx, Store.K_ACT_PENDING_SEQ, -1);
+            String pDesired = Store.get(ctx, Store.K_ACT_PENDING_DESIRED, "");
+            if (pSeq != seq || !pDesired.equalsIgnoreCase(desired)) {
+                completeFire(ctx, "superseded", now);
+                clearPending(ctx);
+                decision(ctx, now, seq, desired, effMode, verdict, "none",
+                        "", "", "",
+                        "pending fire superseded by a newer desired state");
+                return;
+            }
+            if (!gtFresh) {
+                decision(ctx, now, seq, desired, effMode, verdict,
+                        "awaiting_verify", pendingStep, targetOfStep(pendingStep),
+                        RoutineFirer.linkedName(ctx,
+                                Store.get(ctx, Store.K_ACT_PENDING_KEY, "")),
+                        "ground truth not fresh; verification deferred");
+                return;
+            }
+            if (stepEffectObserved(pendingStep, effMode, gtRunning)) {
+                completeFire(ctx, "verified", now);
+                advancePast(ctx, pendingStep);
+                clearPending(ctx);
+                decision(ctx, now, seq, desired, effMode, verdict, "verified",
+                        pendingStep, targetOfStep(pendingStep), "",
+                        "step effect observed in fresh ground truth");
+                BridgeLog.log(ctx, "ACTUATION", "step verified: " + pendingStep
+                        + " (desired " + desired + " seq " + seq + ")");
+            } else {
+                int cycles = (int) Store.getLong(ctx, Store.K_ACT_PENDING_CYCLES, 0) + 1;
+                Store.put(ctx, Store.K_ACT_PENDING_CYCLES, cycles);
+                if (cycles >= VERIFY_CYCLES_MAX) {
+                    completeFire(ctx, "not_engaged", now);
+                    String reason = "not_engaged: step " + pendingStep
+                            + " fired but its effect was not observed within "
+                            + VERIFY_CYCLES_MAX + " verify cycles";
+                    blockPlan(ctx, seq, storedPlanSig(ctx), reason);
+                    clearPending(ctx);
+                    decision(ctx, now, seq, desired, effMode, verdict, "blocked",
+                            pendingStep, targetOfStep(pendingStep), "", reason);
+                    BridgeLog.log(ctx, "ACTUATION", reason
+                            + " — plan blocked for seq " + seq);
+                } else {
+                    decision(ctx, now, seq, desired, effMode, verdict,
+                            "awaiting_verify", pendingStep,
+                            targetOfStep(pendingStep), "",
+                            "fired; awaiting observed effect (verify cycle "
+                                    + cycles + " of " + VERIFY_CYCLES_MAX + ")");
+                }
+            }
+            return;
+        }
+
+        // 2) No pending fire: only a drift verdict actuates.
+        if (!"drift".equals(verdict)) {
+            decision(ctx, now, seq, desired, effMode, verdict, "none", "", "", "",
+                    "in_sync".equals(verdict)
+                            ? "observed matches desired; nothing to fire"
+                            : "no actuation without a drift verdict");
+            return;
+        }
+
+        // 3) Load the stored plan for this desired seq, or start one.
+        //    The stored plan governs: recomputing mid-plan would drop
+        //    the latch_off half of a drifted-latch clear once its
+        //    latch_on lands (the switch then reads as running).
+        List<String> steps;
+        int index;
+        long planSeq = Store.getLong(ctx, Store.K_ACT_PLAN_SEQ, -2);
+        String planMode = Store.get(ctx, Store.K_ACT_PLAN_MODE, "");
+        if (planSeq != seq || !planMode.equalsIgnoreCase(desired)) {
+            steps = planSteps(desired, effMode, gtRunning);
+            index = 0;
+            savePlan(ctx, seq, desired, steps, index);
+            Store.put(ctx, Store.K_ACT_BLOCKED_SEQ, -1);
+            Store.put(ctx, Store.K_ACT_BLOCKED_SIG, "");
+            Store.put(ctx, Store.K_ACT_BLOCKED_REASON, "");
+            if (!steps.isEmpty()) {
+                BridgeLog.log(ctx, "ACTUATION", "plan for desired " + desired
+                        + " seq " + seq + ": " + steps);
+            }
+        } else {
+            steps = loadSteps(ctx);
+            index = (int) Store.getLong(ctx, Store.K_ACT_PLAN_INDEX, 0);
+        }
+        if (steps.isEmpty() || index >= steps.size()) {
+            decision(ctx, now, seq, desired, effMode, verdict, "none", "", "", "",
+                    "plan complete; awaiting an in-sync verdict");
+            return;
+        }
+        String sig = sigOf(desired, steps);
+        if (Store.getLong(ctx, Store.K_ACT_BLOCKED_SEQ, -1) == seq
+                && sig.equals(Store.get(ctx, Store.K_ACT_BLOCKED_SIG, ""))) {
+            decision(ctx, now, seq, desired, effMode, verdict, "blocked",
+                    steps.get(index), targetOfStep(steps.get(index)), "",
+                    Store.get(ctx, Store.K_ACT_BLOCKED_REASON, "blocked"));
+            return;
+        }
+
+        String step = steps.get(index);
+        String target = targetOfStep(step);
+        String key = routineKeyForStep(step);
+
+        // Gate A: fresh, parse-ok ground truth at fire time.
+        if (!gtFresh) {
+            decision(ctx, now, seq, desired, effMode, verdict, "blocked",
+                    step, target, "",
+                    "ground_truth_stale: no fire without fresh parse-ok ground truth");
+            return;
+        }
+        // Gate B: the step's effect is already in effect — advance
+        // without firing (never re-fire a toggle at a live state).
+        if (stepEffectObserved(step, effMode, gtRunning)) {
+            Store.put(ctx, Store.K_ACT_PLAN_INDEX, index + 1);
+            recordHistory(ctx, now, seq, desired, "skip", step, target,
+                    "already_in_effect");
+            decision(ctx, now, seq, desired, effMode, verdict, "verified",
+                    step, target, "",
+                    "step effect already observed; advanced without firing");
+            return;
+        }
+        // Gate C: the step's routine key must be linked in-app.
+        if (key == null) {
+            String reason = "no_routine_key: step " + step + " maps to no registry key";
+            blockPlan(ctx, seq, sig, reason);
+            decision(ctx, now, seq, desired, effMode, verdict, "blocked",
+                    step, target, "", reason);
+            recordHistory(ctx, now, seq, desired, "blocked", step, target, reason);
+            return;
+        }
+        if (!RoutineFirer.isLinked(ctx, key)) {
+            String reason = "routine_not_linked: no routine linked for key '"
+                    + key + "' (step " + step + ")";
+            blockPlan(ctx, seq, sig, reason);
+            decision(ctx, now, seq, desired, effMode, verdict, "blocked",
+                    step, target, "", reason);
+            recordHistory(ctx, now, seq, desired, "blocked", step, target, reason);
+            BridgeLog.log(ctx, "ACTUATION", reason + " — plan blocked for seq " + seq);
+            return;
+        }
+
+        // Fire the one step. A fire error blocks the plan for this
+        // seq (fail-closed; the next desired change re-arms).
+        String routineName = RoutineFirer.linkedName(ctx, key);
+        String err = RoutineFirer.fire(ctx, key);
+        if (err != null) {
+            String reason = "fire_failed: " + err;
+            blockPlan(ctx, seq, sig, reason);
+            setLastFire(ctx, seq, desired, step, target, routineName, now, gtAt,
+                    "blocked", now);
+            decision(ctx, now, seq, desired, effMode, verdict, "blocked",
+                    step, target, routineName, reason);
+            recordHistory(ctx, now, seq, desired, "blocked", step, target, reason);
+            BridgeLog.log(ctx, "ACTUATION", reason + " (step " + step
+                    + ") — plan blocked for seq " + seq);
+            return;
+        }
+        Store.put(ctx, Store.K_ACT_PENDING_STEP, step);
+        Store.put(ctx, Store.K_ACT_PENDING_KEY, key);
+        Store.put(ctx, Store.K_ACT_PENDING_SEQ, seq);
+        Store.put(ctx, Store.K_ACT_PENDING_DESIRED, desired);
+        Store.put(ctx, Store.K_ACT_PENDING_AT, now);
+        Store.put(ctx, Store.K_ACT_PENDING_CYCLES, 0);
+        setLastFire(ctx, seq, desired, step, target, routineName, now, gtAt,
+                "fired", 0);
+        decision(ctx, now, seq, desired, effMode, verdict, "fired",
+                step, target, routineName,
+                "fired step " + (index + 1) + " of " + steps.size()
+                        + " for desired seq " + seq + "; verification next cycle");
+        recordHistory(ctx, now, seq, desired, "fired", step, target, "");
+        BridgeLog.log(ctx, "ACTUATION", "fired step " + step + " via routine key "
+                + key + " (" + routineName + ") for desired " + desired
+                + " seq " + seq);
+    }
+
+    // ---- state helpers ----
+
+    private static void savePlan(Context ctx, long seq, String mode,
+                                 List<String> steps, int index) {
+        Store.put(ctx, Store.K_ACT_PLAN_SEQ, seq);
+        Store.put(ctx, Store.K_ACT_PLAN_MODE, mode == null ? "" : mode);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < steps.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(steps.get(i));
+        }
+        Store.put(ctx, Store.K_ACT_PLAN_STEPS, sb.toString());
+        Store.put(ctx, Store.K_ACT_PLAN_INDEX, index);
+    }
+
+    private static List<String> loadSteps(Context ctx) {
+        List<String> out = new ArrayList<>();
+        String joined = Store.get(ctx, Store.K_ACT_PLAN_STEPS, "");
+        if (!joined.isEmpty()) {
+            for (String s : joined.split(",")) if (!s.isEmpty()) out.add(s);
+        }
+        return out;
+    }
+
+    private static String storedPlanSig(Context ctx) {
+        return sigOf(Store.get(ctx, Store.K_ACT_PLAN_MODE, ""), loadSteps(ctx));
+    }
+
+    private static void advancePast(Context ctx, String step) {
+        List<String> steps = loadSteps(ctx);
+        int index = (int) Store.getLong(ctx, Store.K_ACT_PLAN_INDEX, 0);
+        if (index < steps.size() && steps.get(index).equals(step)) {
+            Store.put(ctx, Store.K_ACT_PLAN_INDEX, index + 1);
+        }
+    }
+
+    private static void clearPending(Context ctx) {
+        Store.put(ctx, Store.K_ACT_PENDING_STEP, "");
+        Store.put(ctx, Store.K_ACT_PENDING_KEY, "");
+        Store.put(ctx, Store.K_ACT_PENDING_CYCLES, 0);
+    }
+
+    private static void blockPlan(Context ctx, long seq, String sig, String reason) {
+        Store.put(ctx, Store.K_ACT_BLOCKED_SEQ, seq);
+        Store.put(ctx, Store.K_ACT_BLOCKED_SIG, sig == null ? "" : sig);
+        Store.put(ctx, Store.K_ACT_BLOCKED_REASON, reason == null ? "" : reason);
+    }
+
+    private static void setLastFire(Context ctx, long seq, String desired,
+                                    String step, String target, String routine,
+                                    long at, long gtAt, String outcome,
+                                    long outcomeAt) {
+        Store.put(ctx, Store.K_ACT_LF_SEQ, seq);
+        Store.put(ctx, Store.K_ACT_LF_DESIRED, desired == null ? "" : desired);
+        Store.put(ctx, Store.K_ACT_LF_STEP, step == null ? "" : step);
+        Store.put(ctx, Store.K_ACT_LF_TARGET, target == null ? "" : target);
+        Store.put(ctx, Store.K_ACT_LF_ROUTINE, routine == null ? "" : routine);
+        Store.put(ctx, Store.K_ACT_LF_AT, at);
+        Store.put(ctx, Store.K_ACT_LF_GT_AT, gtAt);
+        Store.put(ctx, Store.K_ACT_LF_OUTCOME, outcome == null ? "" : outcome);
+        Store.put(ctx, Store.K_ACT_LF_OUTCOME_AT, outcomeAt);
+    }
+
+    private static void completeFire(Context ctx, String outcome, long now) {
+        Store.put(ctx, Store.K_ACT_LF_OUTCOME, outcome);
+        Store.put(ctx, Store.K_ACT_LF_OUTCOME_AT, now);
+        recordHistory(ctx, now,
+                Store.getLong(ctx, Store.K_ACT_LF_SEQ, -1),
+                Store.get(ctx, Store.K_ACT_LF_DESIRED, ""),
+                outcome,
+                Store.get(ctx, Store.K_ACT_LF_STEP, ""),
+                Store.get(ctx, Store.K_ACT_LF_TARGET, ""),
+                outcome);
+    }
+
+    private static void decision(Context ctx, long at, long seq, String desired,
+                                 String observed, String verdict, String action,
+                                 String step, String target, String routine,
+                                 String reason) {
+        Store.put(ctx, Store.K_ACT_DEC_AT, at);
+        Store.put(ctx, Store.K_ACT_DEC_SEQ, seq);
+        Store.put(ctx, Store.K_ACT_DEC_DESIRED, desired == null ? "" : desired);
+        Store.put(ctx, Store.K_ACT_DEC_OBSERVED, observed == null ? "" : observed);
+        Store.put(ctx, Store.K_ACT_DEC_VERDICT, verdict == null ? "" : verdict);
+        Store.put(ctx, Store.K_ACT_DEC_ACTION, action == null ? "" : action);
+        Store.put(ctx, Store.K_ACT_DEC_STEP, step == null ? "" : step);
+        Store.put(ctx, Store.K_ACT_DEC_TARGET, target == null ? "" : target);
+        Store.put(ctx, Store.K_ACT_DEC_ROUTINE, routine == null ? "" : routine);
+        Store.put(ctx, Store.K_ACT_DEC_REASON, reason == null ? "" : reason);
+    }
+
+    private static void recordHistory(Context ctx, long at, long seq,
+                                      String desired, String action, String step,
+                                      String target, String outcome) {
+        try {
+            JSONArray arr;
+            String raw = Store.get(ctx, Store.K_ACT_HISTORY, "");
+            arr = raw.isEmpty() ? new JSONArray() : new JSONArray(raw);
+            JSONObject h = new JSONObject();
+            h.put("at", at);
+            h.put("seq", seq);
+            h.put("desired", desired == null ? "" : desired);
+            h.put("action", action == null ? "" : action);
+            h.put("step", step == null ? "" : step);
+            h.put("target", target == null ? "" : target);
+            h.put("outcome", outcome == null ? "" : outcome);
+            arr.put(h);
+            while (arr.length() > 12) arr.remove(0);
+            Store.put(ctx, Store.K_ACT_HISTORY, arr.toString());
+        } catch (Exception ignored) {}
+    }
+
+    /** Change signature so BridgeService reports actuation promptly. */
+    public static String signature(Context ctx) {
+        return Store.getLong(ctx, Store.K_ACT_PLAN_SEQ, -2) + "|"
+                + Store.getLong(ctx, Store.K_ACT_PLAN_INDEX, 0) + "|"
+                + Store.get(ctx, Store.K_ACT_PENDING_STEP, "") + "|"
+                + Store.getLong(ctx, Store.K_ACT_LF_AT, 0) + "|"
+                + Store.get(ctx, Store.K_ACT_LF_OUTCOME, "") + "|"
+                + Store.get(ctx, Store.K_ACT_DEC_ACTION, "") + "|"
+                + Store.getLong(ctx, Store.K_ACT_DEC_AT, 0);
+    }
+
+    /** Report snapshot — the shape the relay sanitizer whitelists. */
+    public static JSONObject snapshot(Context ctx) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("armed", true);
+            JSONObject linked = new JSONObject();
+            linked.put("home", RoutineFirer.linkedName(ctx, "home"));
+            linked.put("away", RoutineFirer.linkedName(ctx, "away"));
+            linked.put("night", RoutineFirer.linkedName(ctx, "sleep"));
+            linked.put("morning", RoutineFirer.linkedName(ctx, "morning"));
+            o.put("linked", linked);
+            JSONObject dec = new JSONObject();
+            dec.put("at", Store.getLong(ctx, Store.K_ACT_DEC_AT, 0));
+            dec.put("seq", Store.getLong(ctx, Store.K_ACT_DEC_SEQ, -1));
+            dec.put("desired", Store.get(ctx, Store.K_ACT_DEC_DESIRED, ""));
+            dec.put("observed", Store.get(ctx, Store.K_ACT_DEC_OBSERVED, ""));
+            dec.put("verdict", Store.get(ctx, Store.K_ACT_DEC_VERDICT, ""));
+            dec.put("armed", true);
+            dec.put("action", Store.get(ctx, Store.K_ACT_DEC_ACTION, ""));
+            dec.put("step", Store.get(ctx, Store.K_ACT_DEC_STEP, ""));
+            dec.put("target", Store.get(ctx, Store.K_ACT_DEC_TARGET, ""));
+            dec.put("routine", Store.get(ctx, Store.K_ACT_DEC_ROUTINE, ""));
+            dec.put("reason", Store.get(ctx, Store.K_ACT_DEC_REASON, ""));
+            o.put("decision", dec);
+            long lfAt = Store.getLong(ctx, Store.K_ACT_LF_AT, 0);
+            if (lfAt != 0) {
+                JSONObject lf = new JSONObject();
+                lf.put("seq", Store.getLong(ctx, Store.K_ACT_LF_SEQ, -1));
+                lf.put("desired", Store.get(ctx, Store.K_ACT_LF_DESIRED, ""));
+                lf.put("step", Store.get(ctx, Store.K_ACT_LF_STEP, ""));
+                lf.put("target", Store.get(ctx, Store.K_ACT_LF_TARGET, ""));
+                lf.put("routine", Store.get(ctx, Store.K_ACT_LF_ROUTINE, ""));
+                lf.put("at", lfAt);
+                lf.put("gt_at", Store.getLong(ctx, Store.K_ACT_LF_GT_AT, 0));
+                lf.put("outcome", Store.get(ctx, Store.K_ACT_LF_OUTCOME, ""));
+                lf.put("outcome_at", Store.getLong(ctx, Store.K_ACT_LF_OUTCOME_AT, 0));
+                o.put("last_fire", lf);
+            }
+            String raw = Store.get(ctx, Store.K_ACT_HISTORY, "");
+            o.put("history", raw.isEmpty() ? new JSONArray() : new JSONArray(raw));
+        } catch (Exception ignored) {}
+        return o;
+    }
+
+    /** MainActivity status block for the actuation state. */
+    public static String uiState(Context ctx) {
+        String action = Store.get(ctx, Store.K_ACT_DEC_ACTION, "");
+        if (action.isEmpty()) return "Actuation: live (no cycle has run yet)\n";
+        StringBuilder sb = new StringBuilder();
+        sb.append("Actuation: live — last decision ").append(action);
+        String step = Store.get(ctx, Store.K_ACT_DEC_STEP, "");
+        if (!step.isEmpty()) sb.append(" (step ").append(step).append(')');
+        sb.append('\n');
+        String reason = Store.get(ctx, Store.K_ACT_DEC_REASON, "");
+        if (!reason.isEmpty()) sb.append("  ").append(reason).append('\n');
+        long lfAt = Store.getLong(ctx, Store.K_ACT_LF_AT, 0);
+        if (lfAt != 0) {
+            sb.append("Last fire: ").append(Store.get(ctx, Store.K_ACT_LF_STEP, ""))
+                    .append(" -> ").append(Store.get(ctx, Store.K_ACT_LF_ROUTINE, ""))
+                    .append(" outcome=").append(Store.get(ctx, Store.K_ACT_LF_OUTCOME, ""))
+                    .append('\n');
+        }
+        return sb.toString();
+    }
+}

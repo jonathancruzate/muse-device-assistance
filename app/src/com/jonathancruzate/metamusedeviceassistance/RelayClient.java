@@ -57,7 +57,7 @@ public final class RelayClient {
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(10000);
-            c.setRequestProperty("User-Agent", "MusePhoneBridge/1.1");
+            c.setRequestProperty("User-Agent", "MuseDeviceAssistance/1.40");
             int code = c.getResponseCode();
             if (code != 200) {
                 BridgeLog.log(ctx, "RELAY", "mode-state GET -> HTTP " + code);
@@ -182,6 +182,11 @@ public final class RelayClient {
             // last fire attempt), phone only: TV/Duo gate the
             // module off entirely.
             if (!nonPhone) body.put("routine_fire", RoutineFirer.snapshot(ctx));
+            // v1.40: live actuation state (armed, per-mode linked
+            // names, the latest decision, the last reconciler fire
+            // with its verified outcome, capped history), phone
+            // only. The relay sanitizer whitelists this shape.
+            if (!nonPhone) body.put("actuation", Actuation.snapshot(ctx));
 
             URL url = new URL(base + "/phone-bridge/report?secret="
                     + URLEncoder.encode(secret, "UTF-8"));
@@ -190,7 +195,7 @@ public final class RelayClient {
             c.setReadTimeout(10000);
             c.setRequestMethod("POST");
             c.setRequestProperty("Content-Type", "application/json");
-            c.setRequestProperty("User-Agent", "MusePhoneBridge/1.1");
+            c.setRequestProperty("User-Agent", "MuseDeviceAssistance/1.40");
             c.setDoOutput(true);
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = c.getOutputStream()) {
@@ -286,7 +291,7 @@ public final class RelayClient {
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(10000);
-            c.setRequestProperty("User-Agent", "MusePhoneBridge/1.1");
+            c.setRequestProperty("User-Agent", "MuseDeviceAssistance/1.40");
             if (c.getResponseCode() != 200) return false;
             JSONObject root = new JSONObject(readAll(c.getInputStream()));
             return root.optJSONObject("desired") != null;
@@ -332,7 +337,7 @@ public final class RelayClient {
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(10000);
-            c.setRequestProperty("User-Agent", "MusePhoneBridge/1.1");
+            c.setRequestProperty("User-Agent", "MuseDeviceAssistance/1.40");
             int code = c.getResponseCode();
             if (code == 404 || code == 204) return null; // channel not deployed yet
             if (code != 200) {
@@ -388,7 +393,7 @@ public final class RelayClient {
             c.setReadTimeout(10000);
             c.setRequestMethod("POST");
             c.setRequestProperty("Content-Type", "application/json");
-            c.setRequestProperty("User-Agent", "MusePhoneBridge/1.1");
+            c.setRequestProperty("User-Agent", "MuseDeviceAssistance/1.40");
             c.setDoOutput(true);
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = c.getOutputStream()) {

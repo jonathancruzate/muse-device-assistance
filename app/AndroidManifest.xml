@@ -16,7 +16,8 @@
          this host holds it by family signature. -->
     <uses-permission android:name="com.jonathancruzate.metamuseduo.permission.COMMANDS" />
 
-    <!-- Muse Phone Bridge: the phone-side control plane that complements
+    <!-- Muse Device Assistance (originally Muse Phone Bridge): the
+         phone-side control plane that complements
          MacroDroid (investigation 2026-11-01, report
          goals/manage-my-smart-home/hidden_files/custom-app-vs-macrodroid-20261101.md).
          Samsung gates every programmatic mode surface behind

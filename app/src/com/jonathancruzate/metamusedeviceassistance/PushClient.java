@@ -129,7 +129,7 @@ public final class PushClient {
             c.setReadTimeout(10000);
             c.setRequestMethod("POST");
             c.setRequestProperty("Content-Type", "application/json");
-            c.setRequestProperty("User-Agent", "MuseDeviceAssistance/1.11");
+            c.setRequestProperty("User-Agent", "MuseDeviceAssistance/1.40");
             c.setDoOutput(true);
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = c.getOutputStream()) {

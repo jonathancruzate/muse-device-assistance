@@ -87,7 +87,7 @@ public final class ScreenTransport {
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(TIMEOUT_MS);
             c.setReadTimeout(TIMEOUT_MS);
-            c.setRequestProperty("User-Agent", "MusePhoneBridge/1.1");
+            c.setRequestProperty("User-Agent", "MuseDeviceAssistance/1.40");
             int code = c.getResponseCode();
             if (code == 404 || code == 204) return null; // lane not deployed yet
             if (code != 200) {
@@ -116,7 +116,7 @@ public final class ScreenTransport {
         c.setReadTimeout(TIMEOUT_MS);
         c.setRequestMethod("POST");
         c.setRequestProperty("Content-Type", "application/json");
-        c.setRequestProperty("User-Agent", "MusePhoneBridge/1.1");
+        c.setRequestProperty("User-Agent", "MuseDeviceAssistance/1.40");
         c.setDoOutput(true);
         byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
         try (OutputStream os = c.getOutputStream()) {
