@@ -120,10 +120,12 @@ public final class PushClient {
         try {
             JSONObject body = new JSONObject();
             body.put("source", source);
+            body.put("device", DeviceProfile.deviceId(ctx)); // v1.41 per-device identity
             body.put("ts", ts);
             body.put("items", items != null ? items : new JSONArray());
             URL url = new URL(base + "/device-push?secret="
-                    + URLEncoder.encode(secret, "UTF-8"));
+                    + URLEncoder.encode(secret, "UTF-8")
+                    + DeviceProfile.deviceQuery(ctx));
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(10000);

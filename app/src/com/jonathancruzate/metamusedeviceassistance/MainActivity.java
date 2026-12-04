@@ -90,6 +90,21 @@ public class MainActivity extends Activity {
                 BridgeService.start(this);
             }
         }
+        if (!DeviceProfile.isTv(this) && !DeviceProfile.isDuo(this)) {
+            // v1.40.1: a phone comes up armed on app open too
+            // (Jonathan's order, 2026-12-03: "The app should auto
+            // start the bridge"). Before this the phone profile's
+            // only start path was the Start bridge tap below, so a
+            // phone whose bridge was stopped sat silent until
+            // someone opened the app AND tapped. BridgeService.start
+            // sets K_SERVICE_ON, so BootReceiver also covers
+            // reboots after the first open.
+            BridgeLog.log(this, "PROFILE", "phone profile detected: " + DeviceProfile.describe(this)
+                    + " - auto-starting bridge on app open");
+            if (!Store.getBool(this, Store.K_SERVICE_ON, false)) {
+                BridgeService.start(this);
+            }
+        }
         TextView sub = new TextView(this);
         sub.setText("Control plane that complements MacroDroid: ground truth, "
                 + "verified acks, drift plans. Live by design — on drift the "
@@ -670,7 +685,7 @@ public class MainActivity extends Activity {
         root.addView(settingsLabel);
 
         baseUrlField = new EditText(this);
-        baseUrlField.setHint("Relay base URL, e.g. https://vps.taila56db5.ts.net:8443");
+        baseUrlField.setHint("Server base URL, e.g. http://100.85.53.70:8123 (the Muse VM endpoint)");
         baseUrlField.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
         // v1.39: no default/prefill — the retired mode-sync URL is
         // gone. A fresh install shows an empty field; an existing

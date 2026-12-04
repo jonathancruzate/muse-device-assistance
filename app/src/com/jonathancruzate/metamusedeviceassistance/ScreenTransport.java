@@ -83,7 +83,8 @@ public final class ScreenTransport {
         String secret = Store.get(ctx, Store.K_SECRET, "").trim();
         try {
             URL url = new URL(base + "/screen/input?secret="
-                    + URLEncoder.encode(secret, "UTF-8"));
+                    + URLEncoder.encode(secret, "UTF-8")
+                    + DeviceProfile.deviceQuery(ctx));
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(TIMEOUT_MS);
             c.setReadTimeout(TIMEOUT_MS);
@@ -110,7 +111,8 @@ public final class ScreenTransport {
         String base = Store.get(ctx, Store.K_BASE_URL, "").trim();
         String secret = Store.get(ctx, Store.K_SECRET, "").trim();
         URL url = new URL(base + path + "?secret="
-                + URLEncoder.encode(secret, "UTF-8"));
+                + URLEncoder.encode(secret, "UTF-8")
+                + DeviceProfile.deviceQuery(ctx));
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
         c.setConnectTimeout(TIMEOUT_MS);
         c.setReadTimeout(TIMEOUT_MS);

@@ -16,6 +16,10 @@ public final class Store {
     public static final String K_BASE_URL = "base_url";       // e.g. https://vps.taila56db5.ts.net:8443 (box relay, Tailscale Serve form)
     public static final String K_SECRET = "secret";           // mode-state poll secret, entered on device
     public static final String K_SERVICE_ON = "service_on";
+    // v1.41 multi-device: this phone's stable relay identity suffix
+    // (8 hex chars, SecureRandom, generated once; see deviceUid()).
+    // Not a secret: it is the public device id the relay keys on.
+    public static final String K_DEVICE_UID = "device_uid";
 
     // Transport migration (v1.9) — the Relay can hand the app a new
     // base URL + secret (the local relay) inside a mode-state response
@@ -358,5 +362,22 @@ public final class Store {
     public static boolean relayConfigured(Context ctx) {
         return !get(ctx, K_BASE_URL, "").trim().isEmpty()
                 && !get(ctx, K_SECRET, "").trim().isEmpty();
+    }
+
+    /**
+     * v1.41: this install's 8-hex-char device uid, created with
+     * SecureRandom and persisted (commit, so it is durable before
+     * any report carries it) on the first call; stable afterwards.
+     */
+    public static synchronized String deviceUid(Context ctx) {
+        String uid = get(ctx, K_DEVICE_UID, "");
+        if (uid != null && uid.matches("[0-9a-f]{8}")) return uid;
+        byte[] b = new byte[4];
+        new java.security.SecureRandom().nextBytes(b);
+        StringBuilder sb = new StringBuilder(8);
+        for (byte x : b) sb.append(String.format(java.util.Locale.US, "%02x", x & 0xff));
+        uid = sb.toString();
+        prefs(ctx).edit().putString(K_DEVICE_UID, uid).commit();
+        return uid;
     }
 }

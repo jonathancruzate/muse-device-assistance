@@ -2650,3 +2650,77 @@ Full record: `docs/v1.38-camera-snap-2026-11-29.md`. Built from Jonathan's 2026-
 - **Report gains `shell_bridge.camera`** {enabled, permission_granted, last_snap_at, last_status, last_sha256} (state only). Relay sanitizer passthrough deployed to the box relay before the app (backup `server.js.bak-20261129-pre-camera`, service restarted active); mirror passthroughs in `relay-vm/` + `vm-endpoint/` copies.
 - **Build:** 116 app classes, guards passed, gate suite 348 PASS / 0 FAIL ALL_PASS (13 new camera checks), APK 6,298,509 bytes, SHA-256 `97b50a6850ffa0df8e41951574544e6fc443300e4d4d359e4aa7a04ba18246a5`, family signer unchanged.
 - **Installed on the phone** via self_update cmd-a99617ed-8802-4723-9d95-c03c6083e350. Fresh relay report 2026-11-29T10:43:17Z: self_update {1.38.0, code 53, stage installed, from_code 52}, `shell_bridge.camera {enabled:false, permission_granted:false, last_snap_at:0}` present. `camera_status` cmd-842ea70b live-verified ok (`enabled=false permission_granted=false`, 1 ms). No live `camera_snap` fired — the first snapshot waits on Jonathan flipping the Camera switch in-app and granting the CAMERA permission prompt.
+
+
+## v1.41 multi-device + Muse-led setup (2026-12-03)
+
+This section supersedes any earlier text implying one shared phone lane or a user-performed secret copy. It is written generically so any Muse install sharing this tool can follow it for its own user.
+
+### Identity model
+- Every device running Muse Device Assistance has a stable device id. TV = `shield-bridge`, Duo = `duo-bridge` (legacy, unchanged). A phone = `phone-<uid>` where `<uid>` is 8 hex chars generated once on the device (SecureRandom) and persisted in the app's Store; it is an identity, not a secret.
+- Servers (the Home Assistant integration and the device relay) key EVERYTHING by device id: report slot, mode ack, command queue, push tagging, and (in HA) per-device entities `sensor.da_<slug>_observed` / `_report`, `binary_sensor.da_<slug>_in_sync`. Legacy ids keep their legacy storage keys and the legacy `sensor.phone_mode_*` entities, so existing automations do not break when a second phone is added.
+- Reports carry the device model at top level. Never attribute a report to a physical device from its slot alone; check the model and device id in the report itself.
+
+### Auth model
+- One global relay token (server-side token file, mode 0600) authenticates any device, as before.
+- Optional per-device secrets: the HA integration also accepts a per-device secret whose sha256 hex is listed in `muse_device_assistance_devices.json` next to the token file (device id -> hash; hashes only). A per-device-authenticated request is scoped to that device only: it cannot read or write another device's slot or queue.
+- Secret values never appear in chat, notes, Keep, logs, commits, APKs, or staging folders. They move only file-to-process or file-to-field.
+
+### Muse-led setup (the user never copies a secret)
+1. Muse generates the token, writes the server token file(s) itself, configures the relay / HA integration, and restarts the services, verifying each by read-back (unauthed request 403, authed 200).
+2. Muse builds the app (project build.sh) and installs it on each device over ADB, checking the device model on-device before every install and never installing to a device whose model does not match the target.
+3. Muse provisions each device's secret by injection, not transcription: an operator script (reference implementation: project `tools/provision-fold8.sh`) receives the token on stdin from a process that read the authorized token file directly, verifies the target model and that Device Assistance is the foreground app, and types it into the app's Relay settings field via ADB. No clipboard, no intermediate file, no echo, no logging of the value.
+4. Muse verifies landed-ness per device: a fresh report whose device id is that device's own `phone-<uid>` (or its legacy id) AND whose model matches the physical device. Anything short of that is "armed", not "landed", and is reported as such.
+5. Adding another phone is the same flow again: install, provision, verify. Nothing about the first phone's slot, queue, or entities changes.
+
+### Fold8 state at this section's writing (Jonathan-specific, 2026-12-03)
+v1.41.0 is built and staged; HA multi-device is live and synthetic-tested; the box relay patch is prepared but not applied (security-check block, see the connector doc's v1.41 entry); the Fold8 itself is still on v1.40.1 with a wrong stored secret, out of the house, so install + provisioning are armed for its return to home WiFi / PC ADB. The old S24+ was wiped for trade-in on 2026-12-02: there is no secret on it to copy, and that path must never be proposed again.
+
+## v1.42 VM-direct + zero-hands enrollment (2026-12-03)
+
+The PC is out of every loop (Jonathan's order, 2026-12-03: "Don't
+rely on the PC, the app needs to connect to your VM so you stay
+connected to the phone 24/7"). The generic setup flow for any Muse
+install is now:
+
+1. **The server endpoint lives on Muse's VM** (the Home Assistant
+   `muse_device_assistance` integration, or the relay port of it).
+   A VM that joins the user's tailnet client-only cannot accept
+   inbound tailnet connections, so the VM dials OUT a reverse SSH
+   tunnel to a tailnet rendezvous the phones can reach
+   (`ssh -N -R <rendezvous-ip>:8123:127.0.0.1:8123`, systemd,
+   Restart=always). Phones point at that address; all state, auth,
+   and data terminate on the VM. The rendezvous holds no state and
+   is not the relay app. This works on any network, cellular
+   included — never make setup depend on the phone being home or on
+   a PC being awake.
+2. **APK delivery is VM-hosted the same way:** a VM-local static
+   serve (127.0.0.1:8798) plus a second reverse forward
+   (`-R <rendezvous-ip>:8798:127.0.0.1:8798`); updates ride the
+   app's own `self_update` command with the build's sha256. No PC
+   ADB installs, ever, in the standard flow.
+3. **Provisioning is server-side enrollment, never hands:** each
+   device authenticates with the global token OR a per-device
+   secret (server stores only sha256 hashes, one entry per device
+   id). A device that arrives holding a *legacy* secret is enrolled
+   by registering that legacy secret's hash under its device id;
+   its next cycle authenticates with zero human action. The server
+   then rotates it to the current secret over the authenticated
+   channel: mode-state responses to per-device callers carry a
+   `transport` directive {base, secret}, and the app (v1.42+)
+   honors a same-base/different-secret directive as a rotation,
+   probe-before-switch, with a 24 h probation fallback. Retire the
+   legacy hash entry once rotation is observed.
+4. **Never** ask the user to copy a secret from another device,
+   type a token, paste anything into a notes app, or SSH anywhere.
+   The paired-device (Muse app) channel cannot provision this
+   app — its catalog has no app-open/intent/file/install verbs for
+   other apps; do not plan around it. If a device's bridge is not
+   cycling at all, the single unavoidable human action is opening
+   the app once; say exactly that and nothing more.
+5. **Landed means proven per device:** a fresh report at the VM
+   endpoint identifying that physical device (its tailnet address
+   and, v1.41+, its model under its own `phone-<uid>` id). Stale
+   reports from a retired device prove nothing about a new one.
+
+Full record: `docs/v1.42-vm-direct-2026-12-03.md`.

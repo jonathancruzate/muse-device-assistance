@@ -24,8 +24,8 @@ import java.nio.charset.StandardCharsets;
  *   GET  {base}/mode-state?secret={secret}
  *        -> {"desired":{"mode":"home","seq":139,...}, ...}   (existing
  *           relay shape; only "desired" is consumed)
- *   POST {base}/phone-bridge/report?secret={secret}
- *        <- {"device":"phone-bridge","kind":"report","observed":{...},
+ *   POST {base}/phone-bridge/report?secret={secret}&device={id}
+ *        <- {"device":"phone-<8hex>","model":"SM-...","kind":"report","observed":{...},
  *            "status":{...},"verdict":"in_sync|drift|unknown",
  *            "ack": true only when observed == desired}
  *
@@ -53,7 +53,8 @@ public final class RelayClient {
         String secret = Store.get(ctx, Store.K_SECRET, "").trim();
         try {
             URL url = new URL(base + "/mode-state?secret="
-                    + URLEncoder.encode(secret, "UTF-8"));
+                    + URLEncoder.encode(secret, "UTF-8")
+                    + DeviceProfile.deviceQuery(ctx));
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(10000);
@@ -120,7 +121,10 @@ public final class RelayClient {
             boolean duo = DeviceProfile.isDuo(ctx);
             boolean nonPhone = tv || duo;
             JSONObject body = new JSONObject();
-            body.put("device", DeviceProfile.deviceString(ctx));
+            body.put("device", DeviceProfile.deviceId(ctx));
+            // v1.41: top-level model so a report is attributable to the
+            // physical device (e.g. SM-F971U1) even without status.
+            body.put("model", android.os.Build.MODEL);
             body.put("profile", DeviceProfile.profileName(ctx));
             body.put("kind", kind);
             body.put("ts", System.currentTimeMillis());
@@ -189,7 +193,8 @@ public final class RelayClient {
             if (!nonPhone) body.put("actuation", Actuation.snapshot(ctx));
 
             URL url = new URL(base + "/phone-bridge/report?secret="
-                    + URLEncoder.encode(secret, "UTF-8"));
+                    + URLEncoder.encode(secret, "UTF-8")
+                    + DeviceProfile.deviceQuery(ctx));
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(10000);
@@ -234,7 +239,13 @@ public final class RelayClient {
         if (t == null) return;
         String newBase = t.optString("base", "").trim();
         String newSecret = t.optString("secret", "").trim();
-        if (newBase.equals(currentBase)) return;
+        // v1.42: a directive naming the SAME base with a DIFFERENT
+        // secret is a secret rotation over the authenticated channel
+        // (the enrollment/self-heal path: the server hands a device
+        // that authenticated with a legacy per-device secret the
+        // current secret, no on-device step). Only a directive that
+        // changes nothing is a no-op.
+        if (newBase.equals(currentBase) && newSecret.equals(currentSecret)) return;
         if (newBase.isEmpty()
                 || !(newBase.startsWith("http://100.") || newBase.startsWith("https://"))
                 || newSecret.length() < 16) {
@@ -245,7 +256,7 @@ public final class RelayClient {
         // with HTTP 200 and a parseable body carrying "desired". On
         // failure stay put — the next cycle's fetchDesired sees the
         // directive again naturally, so there is no retry storm.
-        if (!probeModeState(newBase, newSecret)) {
+        if (!probeModeState(ctx, newBase, newSecret)) {
             BridgeLog.log(ctx, "TRANSPORT", "TRANSPORT probe failed, staying on current base");
             return;
         }
@@ -274,7 +285,7 @@ public final class RelayClient {
         String prevBase = Store.get(ctx, Store.K_BASE_URL_PREV, "").trim();
         String prevSecret = Store.get(ctx, Store.K_SECRET_PREV, "").trim();
         if (prevBase.isEmpty() || prevSecret.isEmpty()) return false;
-        if (!probeModeState(prevBase, prevSecret)) return false;
+        if (!probeModeState(ctx, prevBase, prevSecret)) return false;
         Store.put(ctx, Store.K_BASE_URL, prevBase);
         Store.put(ctx, Store.K_SECRET, prevSecret);
         Store.put(ctx, Store.K_TRANSPORT_SWITCHED_AT, 0L);
@@ -284,10 +295,11 @@ public final class RelayClient {
     }
 
     /** GET {base}/mode-state with the given secret; true only on HTTP 200 + a body carrying "desired". */
-    private static boolean probeModeState(String base, String secret) {
+    private static boolean probeModeState(Context ctx, String base, String secret) {
         try {
             URL url = new URL(base + "/mode-state?secret="
-                    + URLEncoder.encode(secret, "UTF-8"));
+                    + URLEncoder.encode(secret, "UTF-8")
+                    + DeviceProfile.deviceQuery(ctx));
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(10000);
@@ -306,7 +318,9 @@ public final class RelayClient {
     //           (a bare command object, or {"commands":[...]}, are also
     //           accepted; no command -> empty/null body or {"command":null})
     //   POST {base}/phone-bridge/command-result?secret={secret}
-    //        <- {"device":"phone-bridge","id","ok","stdout_tail","ms","error"}
+    //        <- {"device":"phone-<8hex>","id","ok","stdout_tail","ms","error"}
+    // (v1.41: the device id is per-instance, DeviceProfile.deviceId;
+    // the /phone-bridge/ path segment is only the route name.)
     // The Relay is a transport only: ShellAllowlist gates every command
     // on-device, and the Relay cannot widen the allowlist.
 
@@ -333,7 +347,7 @@ public final class RelayClient {
         try {
             URL url = new URL(base + "/phone-bridge/commands?secret="
                     + URLEncoder.encode(secret, "UTF-8")
-                    + "&device=" + URLEncoder.encode(DeviceProfile.deviceString(ctx), "UTF-8"));
+                    + "&device=" + URLEncoder.encode(DeviceProfile.deviceId(ctx), "UTF-8"));
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(10000);
@@ -379,7 +393,7 @@ public final class RelayClient {
         String secret = Store.get(ctx, Store.K_SECRET, "").trim();
         try {
             JSONObject body = new JSONObject();
-            body.put("device", DeviceProfile.deviceString(ctx));
+            body.put("device", DeviceProfile.deviceId(ctx));
             body.put("id", id);
             body.put("ok", ok);
             body.put("stdout_tail", stdoutTail != null ? stdoutTail : "");
@@ -387,7 +401,7 @@ public final class RelayClient {
             if (error != null) body.put("error", error);
             URL url = new URL(base + "/phone-bridge/command-result?secret="
                     + URLEncoder.encode(secret, "UTF-8")
-                    + "&device=" + URLEncoder.encode(DeviceProfile.deviceString(ctx), "UTF-8"));
+                    + "&device=" + URLEncoder.encode(DeviceProfile.deviceId(ctx), "UTF-8"));
             HttpURLConnection c = (HttpURLConnection) url.openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(10000);

@@ -72,7 +72,8 @@ public final class CameraTransport {
         String base = Store.get(ctx, Store.K_BASE_URL, "").trim();
         String secret = Store.get(ctx, Store.K_SECRET, "").trim();
         URL url = new URL(base + path + "?secret="
-                + URLEncoder.encode(secret, "UTF-8"));
+                + URLEncoder.encode(secret, "UTF-8")
+                + DeviceProfile.deviceQuery(ctx));
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
         c.setConnectTimeout(CONNECT_TIMEOUT_MS);
         c.setReadTimeout(READ_TIMEOUT_MS);

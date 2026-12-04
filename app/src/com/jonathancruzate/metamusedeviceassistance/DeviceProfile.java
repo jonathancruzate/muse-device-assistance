@@ -110,11 +110,34 @@ public final class DeviceProfile {
 
     public static boolean isPhone(Context ctx) { return !isTv(ctx); }
 
-    /** Relay "device" wire string for this instance. */
+    /** Relay "device" wire string for this instance. Since v1.41 this
+     *  is the per-instance identity, see {@link #deviceId(Context)}. */
     public static String deviceString(Context ctx) {
+        return deviceId(ctx);
+    }
+
+    /**
+     * Stable relay device id (v1.41 multi-device). TV stays
+     * "shield-bridge", Duo stays "duo-bridge" (their relay keys are
+     * unchanged). A phone is "phone-" + 8 hex chars generated once
+     * with SecureRandom and persisted in Store (K_DEVICE_UID), so two
+     * phones no longer share one report slot / command queue. The
+     * /phone-bridge/ URL path segment is a route name, not identity.
+     */
+    public static String deviceId(Context ctx) {
         if (isTv(ctx)) return "shield-bridge";
         if (isDuo(ctx)) return "duo-bridge";
-        return "phone-bridge";
+        return "phone-" + Store.deviceUid(ctx);
+    }
+
+    /** "&device=<id>" suffix for relay URLs (v1.41): names this
+     *  instance on every request so per-device auth can match it. */
+    public static String deviceQuery(Context ctx) {
+        try {
+            return "&device=" + java.net.URLEncoder.encode(deviceId(ctx), "UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            return "";
+        }
     }
 
     public static String profileName(Context ctx) {
@@ -124,7 +147,7 @@ public final class DeviceProfile {
     }
 
     public static String describe(Context ctx) {
-        return profileName(ctx) + " (device=" + deviceString(ctx)
+        return profileName(ctx) + " (device=" + deviceId(ctx)
                 + ", model=" + Build.MODEL + ", sdk=" + Build.VERSION.SDK_INT + ")";
     }
 }
