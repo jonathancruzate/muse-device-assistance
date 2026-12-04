@@ -108,6 +108,7 @@ public final class ShellAllowlist {
             "deviceidle_whitelist", // dumpsys deviceidle whitelist
             "logcat_tail",          // logcat -d -t <lines>
             "dropbox_print",        // dumpsys dropbox --print
+            "promoted_perm_grant",  // v1.43.1: pm grant <own pkg> POST_PROMOTED_NOTIFICATIONS (argv hardcoded)
             "voicemail_role_borrow",   // cmd role add-role-holder android.app.role.DIALER <pkg>
             "voicemail_role_restore",  // cmd role remove-role-holder android.app.role.DIALER <pkg>
             // ---- v1.5 extension pack (2026-11-08) ----
@@ -1232,6 +1233,17 @@ public final class ShellAllowlist {
             case "dropbox_print":
                 if (!args.isEmpty()) return refuse("takes no args");
                 return allow("dumpsys", "dropbox", "--print");
+            case "promoted_perm_grant":
+                // v1.43.1: grant THIS app its own Live Updates
+                // runtime permission over the loopback lane (the
+                // in-app runtime request in MainActivity is the
+                // other path). argv is fully hardcoded — no arg
+                // exists that could widen it to another package or
+                // another permission.
+                if (!args.isEmpty()) return refuse("takes no args");
+                return allow("pm", "grant",
+                        "com.jonathancruzate.metamusedeviceassistance",
+                        "android.permission.POST_PROMOTED_NOTIFICATIONS");
             case "voicemail_role_borrow":
                 if (args.size() != 1 || !ok(PKG, args.get(0))) return refuse("needs <pkg>");
                 return allow("cmd", "role", "add-role-holder",

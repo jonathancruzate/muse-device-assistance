@@ -3094,3 +3094,59 @@ current network, then re-enqueue the same self_update. Pending
 until install lands: the cellular shell round-trip + self_update
 past-cp proof, the takeover frame evidence, and the live aura
 voice_call test (Muse app open; session speaks; he ends in Muse).
+
+## v1.43.1 — Live Updates promotion fix (2026-12-03)
+
+The v1.43.0 close-out first: the Wi-Fi toggle unblocked the lane,
+v1.43.0 installed via the standard VM self-update, and proofs A
+(shell round trip in-build), B (tap-marker frame), and C (live aura
+voice_call — he stayed in Muse) all passed; full record in the
+v1.43.0 doc's addenda. The one surface that did NOT land was the
+pill's Live Update promotion: Jonathan, live: "Live activities did
+not land" / "It's missing from now bar." v1.43.1 (versionCode 60)
+fixes the promotion chain. Full record:
+`docs/v1.43.1-live-updates-fix-2026-12-03.md`.
+
+- **Diagnosis (live, before code):** the phone is Android 17 /
+  API 37 (dropbox fingerprint `samsung/h8quew/h8q:17/CP2A...`, the
+  app's own profile line reads sdk=37), so the API 36 gate in
+  `applyLiveUpdateStyle` passed and the styling was attempted.
+  What v1.43.0 lacked: nothing ever REQUESTED
+  POST_PROMOTED_NOTIFICATIONS at runtime (manifest declaration
+  only), and every reflective step swallowed its failure, so no
+  surface could say whether the pill promoted.
+- **The fix:** MainActivity requests the permission on open,
+  gated by the pure `TakeoverUi.shouldRequestPromotedPermission(
+  sdk, granted)`. TakeoverUi now RECORDS the whole chain on every
+  post — permission grant, reflective
+  `NotificationManager.canPostPromotedNotifications()`, per-step
+  outcomes (ProgressStyle / setRequestPromotedOngoing /
+  setShortCriticalText), first failure — and computes the verdict
+  with the pure `promotionState(...)`: promoted / no_permission /
+  platform_refused / style_failed / unsupported_sdk / unknown. It
+  surfaces in `snapshot()` (the `promotion` object), `statusText()`
+  (`promo=<state>`), BridgeLog on change, and a status line in the
+  app UI ("Live Updates (promoted notifications): permission
+  GRANTED · platform can-post promoted: true · last pill:
+  promoted"). The plain ongoing notification remains the fallback.
+- **pm grant is a dead end for this permission, by platform
+  design:** the new shell template `promoted_perm_grant` (argv
+  fully hardcoded to this app's own package + this permission)
+  executes, and the platform answers "is not a changeable
+  permission type". Do not retry it as a grant path; the in-app
+  runtime request is the live path, and the current state reads
+  GRANTED with can-post true.
+- **Verified live:** installed via the standard VM self-update
+  (report: 1.43.1 / code 60, stage installed, sha matches). First
+  pill post computed `promo=promoted`; the app UI line above is
+  read from the phone's own screen. Still owed: the status-bar
+  chip / Now Bar lock-screen capture with a session active — two
+  attempts collided with Jonathan actively using the phone; the
+  pill's recorded state going in is "promoted" with every platform
+  input green, and candidate Now Bar settings keys probed over the
+  shell lane all read unset.
+- **Gates:** 434 PASS, 0 FAIL (421 baseline + 13: the request
+  gate, the verdict matrix, the grant template's argv/refusal).
+  **Build:** APK 6,314,893 bytes, SHA-256
+  68ef632f72e93e5a8fb83c229afd87965a9cb93005d58ae8834902563728aa02,
+  family cert.

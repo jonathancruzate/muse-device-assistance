@@ -909,6 +909,40 @@ public class ShellAllowlistTest {
             com.jonathancruzate.metamusedeviceassistance.VoiceState.RETURN_HOME)),
             "v1.43 return case name home");
 
+    // ---- v1.43.1: Live Updates promotion logic (pure) ----
+    // The request gate: only where the permission exists (API 36+)
+    // and only while ungranted.
+    expect(!com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRequestPromotedPermission(35, false),
+            "v1.43.1 promo request: sdk 35 never asks");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRequestPromotedPermission(36, false),
+            "v1.43.1 promo request: sdk 36 ungranted asks");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRequestPromotedPermission(37, false),
+            "v1.43.1 promo request: sdk 37 ungranted asks");
+    expect(!com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRequestPromotedPermission(37, true),
+            "v1.43.1 promo request: granted never asks");
+    // The verdict matrix: support, grant, our styling, platform.
+    expect("unsupported_sdk".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(35, false, null, false, false)),
+            "v1.43.1 promo state: old sdk");
+    expect("no_permission".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, false, Boolean.FALSE, true, true)),
+            "v1.43.1 promo state: no permission (the v1.43.0 night)");
+    expect("style_failed".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, true, Boolean.TRUE, false, true)),
+            "v1.43.1 promo state: style step failed");
+    expect("style_failed".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, true, Boolean.TRUE, true, false)),
+            "v1.43.1 promo state: request step failed");
+    expect("unknown".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, true, null, true, true)),
+            "v1.43.1 promo state: can-post unreadable");
+    expect("platform_refused".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, true, Boolean.FALSE, true, true)),
+            "v1.43.1 promo state: platform refused");
+    expect("promoted".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, true, Boolean.TRUE, true, true)),
+            "v1.43.1 promo state: promoted");
+    // promoted_perm_grant: the shell lane may grant ONLY this app's
+    // own Live Updates permission — argv is fully hardcoded.
+    ShellAllowlist.Gate pg = ShellAllowlist.check("promoted_perm_grant", List.of());
+    expect(pg.allowed && "pm grant com.jonathancruzate.metamusedeviceassistance android.permission.POST_PROMOTED_NOTIFICATIONS".equals(ShellAllowlist.describe(pg)),
+            "v1.43.1 promoted_perm_grant argv");
+    expect(!ShellAllowlist.check("promoted_perm_grant", List.of("com.evil")).allowed,
+            "v1.43.1 promoted_perm_grant arg refused");
+
     System.out.println(fails==0?"ALL_PASS":"FAILURES:"+fails);
   }
 }

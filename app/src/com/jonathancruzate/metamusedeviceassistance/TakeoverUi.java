@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -51,11 +52,17 @@ import java.util.concurrent.TimeUnit;
  *    screen"). On Android 16+ it is built as a Live Update:
  *    Notification.ProgressStyle + setRequestPromotedOngoing(true)
  *    (both applied reflectively — this project compiles against
- *    API 35, and every reflective step is guarded, so older builds
- *    simply get the standard ongoing notification), which surfaces
- *    it as the status-bar pill and in Samsung's Now Bar. The
- *    POST_PROMOTED_NOTIFICATIONS permission is declared in the
- *    manifest.
+ *    API 35), which surfaces it as the status-bar pill and in
+ *    Samsung's Now Bar. POST_PROMOTED_NOTIFICATIONS is declared in
+ *    the manifest AND requested at runtime by MainActivity
+ *    (v1.43.1: in v1.43.0 nothing ever requested it, so the grant
+ *    was never held and the platform silently ignored the promotion
+ *    request — the pill posted as a plain ongoing notification).
+ *    Promotion state is RECORDED, never swallowed: every post reads
+ *    the permission grant + canPostPromotedNotifications() and the
+ *    per-step reflective outcomes, computes a verdict with the pure
+ *    promotionState(...), and surfaces it in snapshot(), the app
+ *    UI, and BridgeLog on change.
  *
  * Session model: a session begins at the first screen action (any
  * input, a shot, or a stream start) and ends on screen_stop /
@@ -93,6 +100,17 @@ public final class TakeoverUi {
     private static volatile long lastPointAt = 0;
     private static volatile String cachedPkg = null;
     private static volatile String cachedLabel = "";
+
+    // ---- promotion state (v1.43.1; recorded on every pill post,
+    // read by snapshot()/statusText()/the app UI) -------------------
+    private static volatile String promoState = "not_posted";
+    private static volatile boolean promoPermGranted = false;
+    private static volatile Boolean promoCanPost = null;
+    private static volatile boolean promoStyleOk = false;
+    private static volatile boolean promoRequestOk = false;
+    private static volatile boolean promoCriticalOk = false;
+    private static volatile String promoFailure = "";
+    private static volatile String promoLoggedKey = "";
 
     private static HandlerThread uiThread;
     private static Handler ui;
@@ -162,6 +180,104 @@ public final class TakeoverUi {
             case "lock": return "Stef locked the screen";
             default: return "Stef is driving this phone";
         }
+    }
+
+    // ---- promotion logic (pure halves are gate-suite tested) -------
+
+    /** The Live Updates runtime permission (API 36+). A literal:
+     *  the Manifest.permission constant does not exist in the
+     *  API 35 platform this project compiles against. */
+    public static final String PROMOTED_PERMISSION =
+            "android.permission.POST_PROMOTED_NOTIFICATIONS";
+    /** First SDK with Live Updates (Android 16). */
+    public static final int LIVE_UPDATE_MIN_SDK = 36;
+
+    /** Pure: ask for the permission only where it exists and is
+     *  not yet held. */
+    public static boolean shouldRequestPromotedPermission(int sdkInt,
+                                                          boolean granted) {
+        return sdkInt >= LIVE_UPDATE_MIN_SDK && !granted;
+    }
+
+    /**
+     * Pure verdict for one pill post, from the recorded inputs.
+     * Order is diagnostic: platform support first, then the grant
+     * (the v1.43.0 failure: never requested, so never held), then
+     * our own reflective styling, then the platform's can-post
+     * answer (which folds in the user's per-app Live Updates
+     * setting).
+     */
+    public static String promotionState(int sdkInt, boolean permissionGranted,
+                                        Boolean canPostPromoted,
+                                        boolean styleApplied,
+                                        boolean requestApplied) {
+        if (sdkInt < LIVE_UPDATE_MIN_SDK) return "unsupported_sdk";
+        if (!permissionGranted) return "no_permission";
+        if (!styleApplied || !requestApplied) return "style_failed";
+        if (canPostPromoted == null) return "unknown";
+        return canPostPromoted ? "promoted" : "platform_refused";
+    }
+
+    /** Live read: is the runtime permission held right now? */
+    public static boolean promotedPermissionGranted(Context ctx) {
+        try {
+            return ctx.checkSelfPermission(PROMOTED_PERMISSION)
+                    == PackageManager.PERMISSION_GRANTED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Live read, reflectively (API 36 method; this project compiles
+     * against API 35): NotificationManager.canPostPromotedNotifications().
+     * Null when the platform is too old or the read itself failed —
+     * a failed read is recorded as a promotion failure, not hidden.
+     */
+    public static Boolean canPostPromoted(Context ctx) {
+        if (Build.VERSION.SDK_INT < LIVE_UPDATE_MIN_SDK) return null;
+        try {
+            NotificationManager nm = (NotificationManager)
+                    ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return null;
+            Object r = NotificationManager.class
+                    .getMethod("canPostPromotedNotifications").invoke(nm);
+            return (r instanceof Boolean) ? (Boolean) r : null;
+        } catch (Exception e) {
+            notePromoFailure("canPost", e);
+            return null;
+        }
+    }
+
+    /** One-line state for the app UI: components, not a guess. */
+    public static String promotionSummary(Context ctx) {
+        int sdk = Build.VERSION.SDK_INT;
+        if (sdk < LIVE_UPDATE_MIN_SDK) {
+            return "n/a (Android API " + sdk + ", Live Updates need 36+)";
+        }
+        boolean g = promotedPermissionGranted(ctx);
+        Boolean cp = canPostPromoted(ctx);
+        String s = "permission " + (g ? "GRANTED" : "not granted")
+                + " · platform can-post promoted: "
+                + (cp == null ? "unknown" : cp.toString());
+        if (!"not_posted".equals(promoState)) {
+            s += " · last pill: " + promoState;
+        }
+        return s;
+    }
+
+    /** First failure wins; later steps still run (the pill must
+     *  post), but the record keeps the earliest thing that went
+     *  wrong, with the reflective cause unwrapped. */
+    private static void notePromoFailure(String step, Exception e) {
+        if (!promoFailure.isEmpty()) return;
+        Throwable t = e;
+        if (t instanceof java.lang.reflect.InvocationTargetException
+                && t.getCause() != null) {
+            t = t.getCause();
+        }
+        promoFailure = step + ": " + t.getClass().getSimpleName()
+                + (t.getMessage() == null ? "" : " " + t.getMessage());
     }
 
     // ---- action entry points (called from ScreenGestures /
@@ -388,6 +504,18 @@ public final class TakeoverUi {
             ch.setSound(null, null);
             ch.setDescription("Live status while Muse drives this phone");
             nm.createNotificationChannel(ch);
+            // v1.43.1: promotion inputs are READ and RECORDED on
+            // every post — the grant, the platform's can-post answer,
+            // and (in applyLiveUpdateStyle) each reflective step's
+            // outcome. v1.43.0 assumed all of it and swallowed every
+            // failure, which is why a never-requested permission
+            // silently cost the pill its promotion all night.
+            promoStyleOk = false;
+            promoRequestOk = false;
+            promoCriticalOk = false;
+            promoFailure = "";
+            promoPermGranted = promotedPermissionGranted(app);
+            promoCanPost = canPostPromoted(app);
             Intent open = new Intent(app, MainActivity.class);
             PendingIntent pi = PendingIntent.getActivity(app, 7413, open,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -400,22 +528,46 @@ public final class TakeoverUi {
                     .setOnlyAlertOnce(true);
             applyLiveUpdateStyle(b, text);
             nm.notify(NOTIF_ID, b.build());
+            recordPromotionVerdict(app);
         } catch (Exception e) {
             BridgeLog.log(app, "SCREEN", "takeover pill failed: "
                     + e.getClass().getSimpleName() + " " + e.getMessage());
         }
     }
 
+    /** Compute the verdict from the recorded inputs and log it on
+     *  change (the pill posts per action; the log must not). */
+    private static void recordPromotionVerdict(Context app) {
+        String state = promotionState(Build.VERSION.SDK_INT,
+                promoPermGranted, promoCanPost, promoStyleOk, promoRequestOk);
+        promoState = state;
+        String key = state + "|" + promoFailure;
+        if (!key.equals(promoLoggedKey)) {
+            promoLoggedKey = key;
+            BridgeLog.log(app, "SCREEN", "promotion state=" + state
+                    + " sdk=" + Build.VERSION.SDK_INT
+                    + " perm=" + promoPermGranted
+                    + " canPost=" + promoCanPost
+                    + " style=" + promoStyleOk
+                    + " request=" + promoRequestOk
+                    + " critical=" + promoCriticalOk
+                    + (promoFailure.isEmpty() ? "" : " failure=" + promoFailure));
+        }
+    }
+
     /**
      * Android 16 Live Updates, reflectively (this project compiles
      * against API 35, where ProgressStyle / setRequestPromotedOngoing
-     * do not exist yet). Every step is guarded: any miss leaves the
-     * standard ongoing notification, which is the documented
-     * fallback. POST_PROMOTED_NOTIFICATIONS is declared in the
-     * manifest; promotion itself is the platform's call.
+     * do not exist yet). Every step's outcome is RECORDED (v1.43.1 —
+     * v1.43.0 swallowed them all): the statics feed snapshot(), the
+     * app UI, and the BridgeLog verdict line. A failed step leaves
+     * the standard ongoing notification, which remains the fallback.
+     * Promotion itself additionally needs the runtime permission —
+     * requested by MainActivity, grantable via the
+     * promoted_perm_grant shell template.
      */
     private static void applyLiveUpdateStyle(Notification.Builder b, String text) {
-        if (Build.VERSION.SDK_INT < 36) return;
+        if (Build.VERSION.SDK_INT < LIVE_UPDATE_MIN_SDK) return;
         try {
             Class<?> psClass = Class.forName("android.app.Notification$ProgressStyle");
             Object style = psClass.getConstructor().newInstance();
@@ -426,27 +578,36 @@ public final class TakeoverUi {
                 styled = true;
             } catch (NoSuchMethodException ignored) {}
             if (!styled) {
-                try {
-                    psClass.getMethod("setProgress", int.class).invoke(style, 50);
-                } catch (Exception ignored) {}
+                psClass.getMethod("setProgress", int.class).invoke(style, 50);
+                styled = true;
             }
             b.setStyle((Notification.Style) style);
-        } catch (Exception ignored) {}
+            promoStyleOk = true;
+        } catch (Exception e) {
+            notePromoFailure("style", e);
+        }
         try {
             Notification.Builder.class
                     .getMethod("setRequestPromotedOngoing", boolean.class)
                     .invoke(b, true);
-        } catch (Exception ignored) {}
+            promoRequestOk = true;
+        } catch (Exception e) {
+            notePromoFailure("request", e);
+        }
         try {
             Notification.Builder.class
                     .getMethod("setShortCriticalText", CharSequence.class)
                     .invoke(b, "Stef");
-        } catch (Exception ignored) {}
+            promoCriticalOk = true;
+        } catch (Exception e) {
+            notePromoFailure("criticalText", e);
+        }
     }
 
     // ---- reporting ----------------------------------------------------
 
-    /** Report/UI state: session facts only, never frame data. */
+    /** Report/UI state: session facts + the recorded promotion
+     *  state, never frame data. */
     public static JSONObject snapshot() {
         JSONObject o = new JSONObject();
         try {
@@ -455,6 +616,18 @@ public final class TakeoverUi {
             if (sessionStartedAt > 0) o.put("started_at", sessionStartedAt);
             if (!lastText.isEmpty()) o.put("last_action", lastText);
             if (lastActivityAt > 0) o.put("last_action_at", lastActivityAt);
+            JSONObject p = new JSONObject();
+            p.put("state", promoState);
+            p.put("sdk", Build.VERSION.SDK_INT);
+            p.put("permission_granted", promoPermGranted);
+            if (promoCanPost != null) {
+                p.put("can_post_promoted", promoCanPost.booleanValue());
+            }
+            p.put("style_applied", promoStyleOk);
+            p.put("request_applied", promoRequestOk);
+            p.put("critical_text_applied", promoCriticalOk);
+            if (!promoFailure.isEmpty()) p.put("last_failure", promoFailure);
+            o.put("promotion", p);
         } catch (Exception ignored) {}
         return o;
     }
@@ -462,6 +635,7 @@ public final class TakeoverUi {
     public static String statusText() {
         if (!sessionActive) return " takeover=off";
         return " takeover=on overlay=" + overlayOk
+                + " promo=" + promoState
                 + " last=\"" + lastText + "\"";
     }
 
