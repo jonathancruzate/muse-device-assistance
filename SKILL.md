@@ -3226,4 +3226,37 @@ icon. Full record: `docs/v1.44.0-live-activity-icon-2026-12-04.md`.
   APK goes to Jonathan as a chat attachment for tap-install
   (the Paper Texture workaround). After install, verify via
   screen_status (promo + nowbar_gate) and a lock-screen pill
-  check with the new M icon.
+  check with the new M icon. **Update (2026-12-04):** installed
+  by tap-install ~8:51 AM (phone report read 1.44.0 / code 62)
+  and the M-icon pill verified on the lock screen ~8:56 AM;
+  see the v1.44.1 section.
+
+## v1.44.1: Live Update accent is Muse blue (2026-12-04)
+
+One-change build on v1.44.0. Full record:
+`docs/v1.44.1-muse-blue-accent-2026-12-04.md`.
+
+- **The order:** Jonathan, 2026-12-04 8:56 AM EST, in the same
+  message that confirmed the v1.44.0 icon fix on his lock
+  screen ("It worked"): "change activity color to muse blue".
+- **The change:** `TakeoverUi.postPill`'s accent is now the
+  named constant `ACCENT_MUSE_BLUE = 0xFF0082FB` (the lead
+  color of the Muse brand gradient #0082FB -> #0064E0 ->
+  #0040DC), passed to `setColor`. Through v1.44.0 the pill
+  tinted the takeover pink 0xFFE85A8C. Scope: the Live Update
+  accent only; the touch-overlay tap/swipe effects keep the
+  takeover pink, unchanged.
+- **v1.44.0 on-device verification (recorded here):** v1.44.0
+  was tap-installed 2026-12-04 ~8:51 AM (the phone's own report
+  read version 1.44.0 / code 62); during a kept-warm takeover
+  session Jonathan locked the phone and confirmed the pill in
+  the Now Bar carrying the Muse M icon: "It worked" (~8:56 AM).
+  The v1.44.0 section's owed lock-screen proof is closed.
+- **Gates:** 446 PASS, 0 FAIL (unchanged; no gate pinned the
+  accent hex). **Build:** APK 6,261,720 bytes, SHA-256
+  97b39b271fc26447dd1436b9a66921f06edd50e4ed7959960d4c3582db848553,
+  family cert, versionCode 63 / versionName 1.44.1.
+- **Install state:** NOT attempted (tunnel down, restart
+  barred, same as v1.44.0); the APK goes to Jonathan as a chat
+  attachment for tap-install. After install, the pill/chip
+  tint should read Muse blue during any takeover session.

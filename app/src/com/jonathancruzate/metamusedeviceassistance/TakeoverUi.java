@@ -80,6 +80,13 @@ import java.util.concurrent.TimeUnit;
  *    check reads green; read-and-report only, this app never
  *    writes that setting).
  *
+ * v1.44.1: the Live Update accent is Muse blue (ACCENT_MUSE_BLUE,
+ *    0xFF0082FB, the lead color of the Muse brand gradient
+ *    #0082FB -> #0064E0 -> #0040DC); Jonathan 2026-12-04: "change
+ *    activity color to muse blue". Through v1.44.0 the pill tinted
+ *    the takeover pink 0xFFE85A8C; the touch-overlay effects keep
+ *    that pink, unchanged.
+ *
  * Session model: a session begins at the first screen action (any
  * input, a shot, or a stream start) and ends on screen_stop /
  * stream end, or after IDLE_TIMEOUT_MS with no screen action. No
@@ -101,6 +108,10 @@ public final class TakeoverUi {
 
     private static final int NOTIF_ID = 7413;
     private static final String CHANNEL = "takeover";
+    /** v1.44.1: the Live Update accent color, Muse blue (the lead
+     *  color of the Muse brand gradient). Through v1.44.0 the pill
+     *  tinted the takeover pink 0xFFE85A8C. */
+    private static final int ACCENT_MUSE_BLUE = 0xFF0082FB;
     private static final long TAP_LIFE_MS = 1200;
     private static final long SWIPE_FADE_MS = 500;
 
@@ -606,13 +617,14 @@ public final class TakeoverUi {
                     .setOnlyAlertOnce(true)
                     // v1.44.0 (LiveBridge parity, from the agy
                     // decomposition): public lock-screen visibility,
-                    // progress category, no timestamp, and the pink
-                    // accent that tints the One UI pill/chip, the
-                    // same pink as the touch-overlay effects.
+                    // progress category, no timestamp, and the accent
+                    // that tints the One UI pill/chip (v1.44.1: Muse
+                    // blue; the touch-overlay effects keep the
+                    // takeover pink).
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setCategory(Notification.CATEGORY_PROGRESS)
                     .setShowWhen(false)
-                    .setColor(0xFFE85A8C);
+                    .setColor(ACCENT_MUSE_BLUE);
             applyLiveUpdateStyle(b, text);
             nm.notify(NOTIF_ID, b.build());
             recordPromotionVerdict(app);
