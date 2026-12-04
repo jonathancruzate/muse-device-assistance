@@ -42,6 +42,11 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- v1.43 takeover pill: Android 16 Live Updates promotion.
+         A normal (auto-granted) permission on API 36+; unknown and
+         ignored on older platforms, where the pill falls back to a
+         standard ongoing notification. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Reading other apps' packages for the Phase 0 probe (Routines /
          MacroDroid versions). -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />

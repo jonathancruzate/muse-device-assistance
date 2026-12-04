@@ -46,6 +46,40 @@ public final class VoiceState {
      *  flags: it is meaningful only inside one activation flow. */
     public static volatile String returnTargetPkg = null;
 
+    // ---- PiP return case (v1.43) ----------------------------------
+    // Through v1.42 the recording above collapsed three different
+    // foregrounds into returnTargetPkg == null, and pipDoStep
+    // answered all of them with GLOBAL_ACTION_HOME. That is right
+    // for the launcher and wrong for Muse itself: on 2026-12-03 a
+    // voice_call fired while Jonathan was reading in the Muse app
+    // and the return dumped him on the home screen (bug record:
+    // docs/bug-aura-foreground-home-kick-2026-12-03.md). The case is
+    // now recorded distinctly at capture time:
+    public static final int RETURN_NONE = 0;  // nothing recorded
+    public static final int RETURN_APP = 1;   // a returnable app (returnTargetPkg)
+    public static final int RETURN_AURA = 2;  // Muse itself was foreground
+    public static final int RETURN_HOME = 3;  // launcher / us / unreadable -> HOME is correct
+    public static volatile int returnCase = RETURN_NONE;
+
+    /** Classify a voice start's foreground into a return case.
+     *  Pure (gate-tested): the RAW foreground wins — aura in front
+     *  is the aura case even when a window scan also found some
+     *  returnable app behind it (split-screen second pane). */
+    public static int classifyReturn(String rawForeground, String returnableTarget) {
+        if ("com.facebook.aura".equals(rawForeground)) return RETURN_AURA;
+        if (returnableTarget != null) return RETURN_APP;
+        return RETURN_HOME;
+    }
+
+    public static String returnCaseName(int c) {
+        switch (c) {
+            case RETURN_APP: return "app";
+            case RETURN_AURA: return "aura";
+            case RETURN_HOME: return "home";
+            default: return "none";
+        }
+    }
+
     /** Bridge injection (v1.14): a message Muse needs delivered
      *  into the Muse app's main conversation AS Jonathan — the
      *  voice loop only hears the conversation's own user turns, and
@@ -127,6 +161,12 @@ public final class VoiceState {
     public static volatile boolean unlockInFlight = false;
     public static volatile boolean pendingVoiceLaunch = false;
     public static volatile boolean weUnlockedPhone = false;
+    /** v1.32: the last UnlockActivity outcome, for the standalone
+     *  unlock verb (UnlockRouter) — timestamped so a caller can
+     *  freshness-gate it against its own start time. Recorded for
+     *  BOTH the voice-flow and standalone unlocks. */
+    public static volatile long lastUnlockAtMs = 0;
+    public static volatile boolean lastUnlockOk = false;
 
     private VoiceState() {}
 

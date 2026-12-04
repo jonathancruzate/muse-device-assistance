@@ -227,6 +227,9 @@ public final class ShellBridge {
             // was enqueued anyway, into a 260 s failure. adb_ready:
             // connected, or gate-clean with a connect success in
             // the last 15 min. adb_down: the Wi-Fi-loss flag.
+            // v1.43: the lane is loopback and network-independent;
+            // adb_down is never set anymore (legacy field, reads
+            // false) and adb_ready no longer depends on Wi-Fi.
             o.put("adb_ready", LoopbackAdb.adbReady(ctx));
             o.put("adb_down", Store.getBool(ctx, Store.K_ADB_DOWN, false));
             // v1.27: Notification Policy Access grant state — the

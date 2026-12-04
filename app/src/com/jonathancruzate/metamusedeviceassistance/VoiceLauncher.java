@@ -61,20 +61,35 @@ public final class VoiceLauncher {
         // without the service there is no recording and the PiP
         // step falls back to GLOBAL_ACTION_HOME.
         VoiceState.returnTargetPkg = null;
+        VoiceState.returnCase = VoiceState.RETURN_NONE;
         VoiceAccessibilityService a11y0 = VoiceAccessibilityService.instance;
         if (a11y0 != null) {
+            // v1.43: capture the RAW foreground too, and classify.
+            // Aura-foreground is its own case (RETURN_AURA): the
+            // PiP return must land back in Muse with the session
+            // floating, never HOME (2026-12-03 home-kick bug).
+            String raw = null;
+            try { raw = a11y0.foregroundPackageRaw(); }
+            catch (Exception ignored) {}
             try { VoiceState.returnTargetPkg = a11y0.currentForegroundPackage(); }
             catch (Exception ignored) {}
+            VoiceState.returnCase = VoiceState.classifyReturn(
+                    raw, VoiceState.returnTargetPkg);
         }
         // Log the capture itself (2026-11-11): a wrong return
         // target (e.g. an overlay utility recorded as "foreground")
         // was previously invisible until the PiP return acted on
-        // it. Null is a legitimate outcome (launcher/aura/us in
-        // front) and falls back to GLOBAL_ACTION_HOME at return.
-        BridgeLog.log(ctx, "VOICE", "return target recorded: "
+        // it. Null target is a legitimate outcome (launcher/us in
+        // front -> HOME; aura in front -> the aura case above).
+        BridgeLog.log(ctx, "VOICE", "return target recorded: case="
+                + VoiceState.returnCaseName(VoiceState.returnCase)
+                + " target="
                 + (VoiceState.returnTargetPkg == null
-                        ? "(none — PiP return will use HOME)"
-                        : VoiceState.returnTargetPkg));
+                        ? "(none)"
+                        : VoiceState.returnTargetPkg)
+                + (VoiceState.returnCase == VoiceState.RETURN_AURA
+                        ? " (Muse was foreground — PiP return stays in Muse, never HOME)"
+                        : ""));
         // Arm the hunt + flip the switch FIRST: the Muse window can
         // appear before a later set would land.
         VoiceState.awaitingEndTap = false;
@@ -87,6 +102,7 @@ public final class VoiceLauncher {
     public static void endVoice(Context ctx) {
         VoiceState.awaitingVoiceTap = false;
         VoiceState.returnTargetPkg = null;
+        VoiceState.returnCase = VoiceState.RETURN_NONE;
         VoiceState.awaitingEndTap = true;
         VoiceState.setActive(ctx, false);
         VoiceState.lastEndDispatchMs = System.currentTimeMillis();

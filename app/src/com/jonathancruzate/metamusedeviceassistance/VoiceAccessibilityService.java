@@ -5,11 +5,15 @@ import android.accessibilityservice.GestureDescription;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Display;
+import android.view.View;
+import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -343,6 +347,16 @@ public class VoiceAccessibilityService extends AccessibilityService {
                 return;
             }
             dumpSessionInventoryOnce();
+            // v1.43 aura case: Muse itself was foreground at fire
+            // time. The return must land back in Muse with the
+            // session floating — GLOBAL_ACTION_HOME here is the
+            // 2026-12-03 home-kick bug, never the answer. The aura
+            // branch has its own step chain (minimize control
+            // first, then leave-and-relaunch-aura).
+            if (VoiceState.returnCase == VoiceState.RETURN_AURA) {
+                handler.post(auraReturnStep);
+                return;
+            }
             // Jonathan's choreography (2026-11-09 23:41 EST): go
             // back to the app he was using. Leaving aura is the
             // user-leave that triggers the voice session's auto-PiP
@@ -365,6 +379,81 @@ public class VoiceAccessibilityService extends AccessibilityService {
                                         : " (relaunch of " + target + " failed)"));
             }
             handler.postDelayed(pipVerifyStep, 1200);
+        }
+    };
+
+    // ---- v1.43: the aura-foreground return chain ------------------
+    // Shape order (bug doc's two candidates, evaluated):
+    //  1. Aura's own minimize/PiP control, tapped in place. No
+    //     leave at all: he stays in Muse, the session floats. This
+    //     is the control the generic chain only reaches as a
+    //     fallback (pipVerifyStep); for the aura case it is the
+    //     primary, because leaving is the risky half.
+    //  2. If no control is found, leave via RECENTS (never HOME)
+    //     and relaunch aura: the leave triggers the session's
+    //     auto-PiP, the relaunch lands him back in Muse.
+    // The floor is acceptable by construction: worst case he is
+    // left in Muse full-screen with the session live — in Muse,
+    // not on the launcher.
+
+    private final Runnable auraReturnStep = new Runnable() {
+        @Override
+        public void run() {
+            if (!VoiceState.isActive(VoiceAccessibilityService.this)) {
+                BridgeLog.log(VoiceAccessibilityService.this, "VOICE",
+                        "PiP return (aura case) skipped: session no longer believed active");
+                maybeRelock("aura return skipped");
+                return;
+            }
+            AccessibilityNodeInfo root = auraSessionRoot();
+            String tapped = (root == null) ? null : tryTapPipControl(root);
+            if (tapped != null) {
+                BridgeLog.log(VoiceAccessibilityService.this, "VOICE",
+                        "PiP return (aura case): minimize control tapped (" + tapped
+                                + ") — staying in Muse, no leave");
+                handler.postDelayed(auraVerifyStep, 1200);
+                return;
+            }
+            BridgeLog.log(VoiceAccessibilityService.this, "VOICE",
+                    "PiP return (aura case): no minimize control found — "
+                            + "leave via RECENTS (never HOME), then relaunch aura");
+            performGlobalAction(GLOBAL_ACTION_RECENTS);
+            handler.postDelayed(auraRelaunchStep, 700);
+        }
+    };
+
+    private final Runnable auraRelaunchStep = new Runnable() {
+        @Override
+        public void run() {
+            boolean back = relaunchPackage("com.facebook.aura");
+            BridgeLog.log(VoiceAccessibilityService.this, "VOICE",
+                    "PiP return (aura case): relaunch aura=" + back
+                            + " (the leave should have auto-PiPed the session)");
+            handler.postDelayed(auraVerifyStep, 1200);
+        }
+    };
+
+    private final Runnable auraVerifyStep = new Runnable() {
+        @Override
+        public void run() {
+            boolean pip = pipWindowObserved();
+            String fg = activeRootPackage();
+            BridgeLog.log(VoiceAccessibilityService.this, "VOICE",
+                    "PiP verify (aura case): pipWindowObserved=" + pip
+                            + " foreground=" + fg
+                            + " sessionUi=" + uiName(observeVoiceSessionUi())
+                            + (pip && "com.facebook.aura".equals(fg)
+                                    ? " — landed: Muse foreground, session floating"
+                                    : ""));
+            if (!pip && !"com.facebook.aura".equals(fg)) {
+                // Not floating and not in Muse: one recovery —
+                // bring Muse forward so he at least ends in the
+                // app he was using, session still live.
+                boolean back = relaunchPackage("com.facebook.aura");
+                BridgeLog.log(VoiceAccessibilityService.this, "VOICE",
+                        "PiP verify (aura case): not in Muse — recovery relaunch=" + back);
+            }
+            maybeRelock("aura return complete");
         }
     };
 
@@ -1259,8 +1348,15 @@ public class VoiceAccessibilityService extends AccessibilityService {
     // platform callback (callers are bridge / capture threads,
     // never the main thread).
 
-    /** Dispatch one stroke and wait for the platform verdict. */
-    private boolean dispatchStrokeAndWait(Path path, long durationMs) {
+    /** Dispatch one stroke and wait for the platform verdict.
+     *  Returns null on success, else a typed failure naming the
+     *  stage that refused: dispatch (dispatchGesture returned
+     *  false — the service lacks CAPABILITY_CAN_PERFORM_GESTURES
+     *  when the config omits canPerformGestures), cancelled
+     *  (platform cancelled the stroke), timeout, or error. The
+     *  v1.33-era single "gesture_refused" hid which stage failed
+     *  and cost a night of guessing on the Duo (2026-11-24). */
+    private String dispatchStrokeAndWait(Path path, long durationMs) {
         try {
             GestureDescription.StrokeDescription stroke =
                     new GestureDescription.StrokeDescription(path, 0, durationMs);
@@ -1268,6 +1364,7 @@ public class VoiceAccessibilityService extends AccessibilityService {
                     .addStroke(stroke).build();
             final CountDownLatch latch = new CountDownLatch(1);
             final boolean[] completed = {false};
+            final boolean[] cancelled = {false};
             boolean dispatched = dispatchGesture(gesture,
                     new GestureResultCallback() {
                         @Override
@@ -1278,26 +1375,81 @@ public class VoiceAccessibilityService extends AccessibilityService {
 
                         @Override
                         public void onCancelled(GestureDescription g) {
+                            cancelled[0] = true;
                             latch.countDown();
                         }
                     }, null);
-            if (!dispatched) return false;
-            latch.await(3, TimeUnit.SECONDS);
-            return completed[0];
+            if (!dispatched) return "gesture_dispatch_refused";
+            if (!latch.await(3, TimeUnit.SECONDS)) return "gesture_timeout";
+            if (completed[0]) return null;
+            if (cancelled[0]) return "gesture_cancelled";
+            return "gesture_timeout";
+        } catch (Exception e) {
+            return "gesture_error";
+        }
+    }
+
+    // ---- v1.43 takeover overlay (TakeoverUi) ----------------------
+    // The touch-indicator canvas rides a TYPE_ACCESSIBILITY_OVERLAY
+    // window: the accessibility grant this service already holds is
+    // the only permission it needs (no draw-over-apps appop), and
+    // the window composites into takeScreenshot frames, so Muse's
+    // own frames show the indicators too. NOT_TOUCHABLE +
+    // NOT_FOCUSABLE: it can never intercept input.
+
+    /** Center (px) of the node the last successful screenFindTap
+     *  hit, for the takeover indicator. Null when no hit yet. */
+    public volatile int[] lastFindTapPointPx = null;
+
+    private void recordFindTapPoint(AccessibilityNodeInfo hit) {
+        try {
+            Rect r = new Rect();
+            hit.getBoundsInScreen(r);
+            if (r.width() > 0 || r.height() > 0) {
+                lastFindTapPointPx = new int[]{r.centerX(), r.centerY()};
+            }
+        } catch (Exception ignored) {}
+    }
+
+    /** Attach a full-screen overlay view. False on any refusal. */
+    public boolean attachFxOverlay(View v) {
+        try {
+            WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+            if (wm == null) return false;
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT);
+            wm.addView(v, lp);
+            return true;
         } catch (Exception e) {
             return false;
         }
     }
 
-    /** One tap at real pixels. */
-    public boolean screenTapPx(int x, int y) {
+    /** Detach an overlay view previously attached above. */
+    public void detachFxOverlay(View v) {
+        try {
+            WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+            if (wm != null && v != null && v.isAttachedToWindow()) {
+                wm.removeView(v);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    /** One tap at real pixels. Null on success, else the failure. */
+    public String screenTapPx(int x, int y) {
         Path p = new Path();
         p.moveTo(x, y);
         return dispatchStrokeAndWait(p, 60);
     }
 
     /** One swipe between real pixels over durationMs. */
-    public boolean screenSwipePx(int x1, int y1, int x2, int y2, long durationMs) {
+    public String screenSwipePx(int x1, int y1, int x2, int y2, long durationMs) {
         Path p = new Path();
         p.moveTo(x1, y1);
         p.lineTo(x2, y2);
@@ -1354,7 +1506,10 @@ public class VoiceAccessibilityService extends AccessibilityService {
         try { root = getRootInActiveWindow(); } catch (Exception ignored) {}
         if (root != null) {
             AccessibilityNodeInfo hit = findByExactLabel(root, label);
-            if (hit != null && clickNode(hit)) return true;
+            if (hit != null) {
+                recordFindTapPoint(hit);
+                if (clickNode(hit)) return true;
+            }
         }
         try {
             List<AccessibilityWindowInfo> wins = getWindows();
@@ -1364,7 +1519,10 @@ public class VoiceAccessibilityService extends AccessibilityService {
                     try { r = w.getRoot(); } catch (Exception ignored) {}
                     if (r == null || r == root) continue;
                     AccessibilityNodeInfo hit = findByExactLabel(r, label);
-                    if (hit != null && clickNode(hit)) return true;
+                    if (hit != null) {
+                        recordFindTapPoint(hit);
+                        if (clickNode(hit)) return true;
+                    }
                 }
             }
         } catch (Exception ignored) {}

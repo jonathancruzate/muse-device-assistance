@@ -806,6 +806,109 @@ public class ShellAllowlistTest {
     expect("Home".equals(Reconciler.resolveObservedMode("Home", "")),
             "act resolve: field 1 authority");
 
+    // ---- v1.43: loopback ADB lane (network-independent) + takeover pill text ----
+    // Endpoint parsing: only the port is consumed (the dial is
+    // 127.0.0.1); a stored endpoint must yield its port or refuse.
+    expect(com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.endpointPort("192.168.1.153:40983") == 40983,
+            "v1.43 endpointPort wifi host");
+    expect(com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.endpointPort("127.0.0.1:5555") == 5555,
+            "v1.43 endpointPort loopback host");
+    expect(com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.endpointPort("") == -1,
+            "v1.43 endpointPort empty refused");
+    expect(com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.endpointPort("garbage") == -1,
+            "v1.43 endpointPort garbage refused");
+    expect(com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.endpointPort(":1234") == -1,
+            "v1.43 endpointPort hostless refused");
+    expect(com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.endpointPort("192.168.1.153:") == -1,
+            "v1.43 endpointPort trailing colon refused");
+    expect(com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.endpointPort("192.168.1.153:99999") == -1,
+            "v1.43 endpointPort over-range refused");
+    expect(com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.endpointPort(null) == -1,
+            "v1.43 endpointPort null refused");
+    expect("192.168.1.153".equals(com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.endpointHost("192.168.1.153:40983")),
+            "v1.43 endpointHost");
+    // Connect order: loopback always first and always present; the
+    // stored host appears ONLY while it is the phone's current own
+    // Wi-Fi address; empty wifi (cellular) changes nothing.
+    expect(java.util.Arrays.equals(
+            com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.connectOrder(false, "192.168.1.153", "192.168.1.153"),
+            new String[]{"127.0.0.1", "192.168.1.153"}),
+            "v1.43 connectOrder on-network: loopback first");
+    expect(java.util.Arrays.equals(
+            com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.connectOrder(true, "192.168.1.153", "192.168.1.153"),
+            new String[]{"192.168.1.153", "127.0.0.1"}),
+            "v1.43 connectOrder altFirst swaps");
+    expect(java.util.Arrays.equals(
+            com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.connectOrder(false, "192.168.1.153", ""),
+            new String[]{"127.0.0.1"}),
+            "v1.43 connectOrder cellular: loopback only, lane alive");
+    expect(java.util.Arrays.equals(
+            com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.connectOrder(true, "192.168.1.153", ""),
+            new String[]{"127.0.0.1"}),
+            "v1.43 connectOrder cellular altFirst: loopback only");
+    expect(java.util.Arrays.equals(
+            com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.connectOrder(false, "10.12.0.205", "192.168.1.153"),
+            new String[]{"127.0.0.1"}),
+            "v1.43 connectOrder stale off-network host never dialed");
+    expect(java.util.Arrays.equals(
+            com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.connectOrder(false, "127.0.0.1", "192.168.1.153"),
+            new String[]{"127.0.0.1"}),
+            "v1.43 connectOrder loopback host dedupes");
+    expect(java.util.Arrays.equals(
+            com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.connectOrder(false, "", ""),
+            new String[]{"127.0.0.1"}),
+            "v1.43 connectOrder empty everything: loopback only");
+    // Takeover pill wording (pure): plain words, app label only on
+    // the hands-on kinds, never on read/viewing.
+    expect("Stef is tapping".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("tap", null, "")),
+            "v1.43 pill tap");
+    expect("Stef is tapping in Kindle".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("tap", null, "Kindle")),
+            "v1.43 pill tap with app");
+    expect("Stef is swiping in Kindle".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("swipe", null, "Kindle")),
+            "v1.43 pill swipe with app");
+    expect("Stef is typing".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("text", null, "")),
+            "v1.43 pill text");
+    expect("Stef is reading the screen".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("read", null, "Kindle")),
+            "v1.43 pill read ignores app label");
+    expect("Stef is viewing this screen".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("viewing", null, "")),
+            "v1.43 pill viewing");
+    expect("Stef went back".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "back", "")),
+            "v1.43 pill key back");
+    expect("Stef opened notifications".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "notifications", "")),
+            "v1.43 pill key notifications");
+    expect("Stef is driving this phone".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "bogus", "")),
+            "v1.43 pill key unknown falls back");
+    expect("Stef is driving this phone".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText(null, null, null)),
+            "v1.43 pill null kind falls back");
+
+    // ---- v1.43: PiP return case classification (aura home-kick fix) ----
+    // The RAW foreground decides: aura in front is the aura case
+    // even when a returnable app was also found (split-screen pane).
+    expect(com.jonathancruzate.metamusedeviceassistance.VoiceState.classifyReturn("com.facebook.aura", null)
+            == com.jonathancruzate.metamusedeviceassistance.VoiceState.RETURN_AURA,
+            "v1.43 return case: aura foreground -> AURA (never HOME)");
+    expect(com.jonathancruzate.metamusedeviceassistance.VoiceState.classifyReturn("com.facebook.aura", "com.amazon.kindle")
+            == com.jonathancruzate.metamusedeviceassistance.VoiceState.RETURN_AURA,
+            "v1.43 return case: aura raw wins over returnable pane");
+    expect(com.jonathancruzate.metamusedeviceassistance.VoiceState.classifyReturn("com.amazon.kindle", "com.amazon.kindle")
+            == com.jonathancruzate.metamusedeviceassistance.VoiceState.RETURN_APP,
+            "v1.43 return case: other app -> APP");
+    expect(com.jonathancruzate.metamusedeviceassistance.VoiceState.classifyReturn("com.sec.android.app.launcher", null)
+            == com.jonathancruzate.metamusedeviceassistance.VoiceState.RETURN_HOME,
+            "v1.43 return case: launcher -> HOME (fallback kept)");
+    expect(com.jonathancruzate.metamusedeviceassistance.VoiceState.classifyReturn("com.jonathancruzate.metamusedeviceassistance", null)
+            == com.jonathancruzate.metamusedeviceassistance.VoiceState.RETURN_HOME,
+            "v1.43 return case: DA itself foreground -> HOME");
+    expect(com.jonathancruzate.metamusedeviceassistance.VoiceState.classifyReturn(null, null)
+            == com.jonathancruzate.metamusedeviceassistance.VoiceState.RETURN_HOME,
+            "v1.43 return case: unreadable foreground -> HOME");
+    expect("aura".equals(com.jonathancruzate.metamusedeviceassistance.VoiceState.returnCaseName(
+            com.jonathancruzate.metamusedeviceassistance.VoiceState.RETURN_AURA)),
+            "v1.43 return case name aura");
+    expect("home".equals(com.jonathancruzate.metamusedeviceassistance.VoiceState.returnCaseName(
+            com.jonathancruzate.metamusedeviceassistance.VoiceState.RETURN_HOME)),
+            "v1.43 return case name home");
+
     System.out.println(fails==0?"ALL_PASS":"FAILURES:"+fails);
   }
 }

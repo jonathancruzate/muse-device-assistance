@@ -48,8 +48,12 @@ import io.github.muntashirakon.adb.AdbStream;
  * docs/loopback-shell-bridge-v1.4-design-2026-11-04.md, Route B).
  *
  * The app holds an ADB connection to the phone's own adbd over the
- * wireless-debugging TLS endpoint (discovered by AdbBridge via mDNS;
- * loopback first, Wi-Fi address second). The wire protocol, SPAKE2
+ * wireless-debugging TLS endpoint. AdbBridge's mDNS discovery
+ * supplies the PORT (the only part of the endpoint that matters);
+ * the connection itself is dialed on 127.0.0.1 — the phone talking
+ * to its own adbd needs no network interface at all (v1.43; the
+ * discovered Wi-Fi address remains as a retry variant for the case
+ * where it IS the phone's current address). The wire protocol, SPAKE2
  * pairing, and TLS 1.3 + exporter come from libadb-android +
  * conscrypt-android + sun-security-android (vendored in app/libs/,
  * hashes recorded in the design doc). This class is the only place
@@ -251,40 +255,120 @@ public final class LoopbackAdb {
                 ShellManager m = manager(ctx);
                 if (m.isConnected()) return true;
                 String ep = Store.get(ctx, Store.K_ADB_ENDPOINT, "").trim();
-                String host = null;
-                int port = -1;
-                int colon = ep.lastIndexOf(':');
-                if (colon > 0) {
-                    host = ep.substring(0, colon);
-                    try {
-                        port = Integer.parseInt(ep.substring(colon + 1));
-                    } catch (NumberFormatException ignored) {}
-                }
+                int port = endpointPort(ep);
                 if (port <= 0) {
                     BridgeLog.log(ctx, "SHELL", "no discovered ADB endpoint to connect to");
+                    Store.put(ctx, Store.K_ADB_CONNECT_FAIL_AT,
+                            System.currentTimeMillis());
                     return false;
                 }
-                // Loopback first (no LAN in the path); the Wi-Fi address
-                // second (same listener, the address AdbBridge verified).
-                String first = altFirst && host != null ? host : "127.0.0.1";
-                String second = altFirst ? "127.0.0.1" : host;
-                if (tryConnect(ctx, m, first, port)) return true;
-                if (second != null && !second.equals(first)) {
-                    if (tryConnect(ctx, m, second, port)) return true;
+                // v1.43: loopback first, ALWAYS — adbd listens on the
+                // port on every interface including 127.0.0.1, so the
+                // phone reaches its own adbd on cellular, on Wi-Fi,
+                // or with no network at all. The stored Wi-Fi host is
+                // only a second attempt, and only while it is still
+                // the phone's own current address (the v1.27
+                // off-network blackhole guard, kept for that variant).
+                // Pre-v1.43 the gate below refused outright whenever
+                // wifi_ip was empty, which stranded the whole shell
+                // lane + self_update staging off Wi-Fi even though
+                // this loopback attempt would have answered.
+                String[] order = connectOrder(altFirst, endpointHost(ep),
+                        AdbBridge.wifiIp(ctx));
+                for (String host : order) {
+                    if (tryConnect(ctx, m, host, port)) return true;
                 }
+                Store.put(ctx, Store.K_ADB_CONNECT_FAIL_AT,
+                        System.currentTimeMillis());
                 return false;
             } catch (Exception e) {
                 BridgeLog.log(ctx, "SHELL", "connect failed: "
                         + e.getClass().getSimpleName() + " " + e.getMessage());
+                Store.put(ctx, Store.K_ADB_CONNECT_FAIL_AT,
+                        System.currentTimeMillis());
                 return false;
             }
         }
     }
 
+    // ---- endpoint parsing + connect order (pure; gate-tested) ----
+
+    /** Port of a stored "host:port" endpoint, or -1 when there is
+     *  no usable port in it. */
+    public static int endpointPort(String ep) {
+        if (ep == null) return -1;
+        int colon = ep.lastIndexOf(':');
+        if (colon <= 0 || colon == ep.length() - 1) return -1;
+        try {
+            int port = Integer.parseInt(ep.substring(colon + 1).trim());
+            return (port > 0 && port <= 65535) ? port : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** Host of a stored "host:port" endpoint ("" when unparsable). */
+    public static String endpointHost(String ep) {
+        if (ep == null) return "";
+        int colon = ep.lastIndexOf(':');
+        return colon > 0 ? ep.substring(0, colon) : "";
+    }
+
+    /**
+     * The hosts to try for the phone's own adbd, in order. Loopback
+     * is always present and first (altFirst swaps only when the
+     * stored host is a genuine second candidate). The stored host
+     * qualifies ONLY when it equals the phone's CURRENT Wi-Fi
+     * address — a stored address from another network is a
+     * blackhole (2026-11-18) and is never dialed. An empty wifiIp
+     * (cellular, Wi-Fi off) therefore changes NOTHING about the
+     * order: the lane is loopback, and loopback has no network.
+     */
+    public static String[] connectOrder(boolean altFirst, String storedHost,
+                                        String wifiIp) {
+        boolean hostUsable = storedHost != null && !storedHost.isEmpty()
+                && !"127.0.0.1".equals(storedHost)
+                && wifiIp != null && !wifiIp.isEmpty()
+                && wifiIp.equals(storedHost);
+        if (!hostUsable) return new String[]{"127.0.0.1"};
+        return altFirst
+                ? new String[]{storedHost, "127.0.0.1"}
+                : new String[]{"127.0.0.1", storedHost};
+    }
+
     private static boolean tryConnect(Context ctx, ShellManager m, String host, int port) {
+        // v1.27: an attempt against the stored Wi-Fi host while the
+        // phone is on a DIFFERENT network is capped at ~5 s on the
+        // IO executor — libadb's own connect burned ~130 s against
+        // the blackholed address on 2026-11-18. On-network and
+        // loopback attempts run inline (they fail fast locally).
+        if (!"127.0.0.1".equals(host)) {
+            String wifi = AdbBridge.wifiIp(ctx);
+            if (!wifi.isEmpty() && !wifi.equals(host)) {
+                Future<Boolean> f = IO.submit(() -> doConnect(ctx, m, host, port));
+                try {
+                    return f.get(5, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    f.cancel(true);
+                    BridgeLog.log(ctx, "SHELL", "connect " + host + ":" + port
+                            + " capped at 5s (off-network attempt)");
+                    return false;
+                }
+            }
+        }
+        return doConnect(ctx, m, host, port);
+    }
+
+    private static boolean doConnect(Context ctx, ShellManager m, String host, int port) {
         try {
             boolean ok = m.connect(host, port);
             if (ok) {
+                // v1.27: a live connection is the lane's health
+                // proof — stamp it for adbReady() and clear the
+                // Wi-Fi-loss down flag.
+                Store.put(ctx, Store.K_ADB_CONNECT_OK_AT,
+                        System.currentTimeMillis());
+                Store.put(ctx, Store.K_ADB_DOWN, false);
                 // v1.4.1: let the negotiated session settle briefly
                 // before the first stream opens, and record what was
                 // actually negotiated (protocol version + maxData) so
@@ -301,6 +385,13 @@ public final class LoopbackAdb {
                 try {
                     Thread.sleep(300);
                 } catch (InterruptedException ignored) {}
+                // v1.27 health bookkeeping: a live connect is the
+                // lane's ground truth — stamp it, clear the failure
+                // stamp and the adb_down flag.
+                Store.put(ctx, Store.K_ADB_CONNECT_OK_AT,
+                        System.currentTimeMillis());
+                Store.put(ctx, Store.K_ADB_CONNECT_FAIL_AT, 0);
+                Store.put(ctx, Store.K_ADB_DOWN, false);
             } else {
                 BridgeLog.log(ctx, "SHELL", "connect " + host + ":" + port + " -> false");
             }
@@ -324,14 +415,94 @@ public final class LoopbackAdb {
         public final String stdoutTail;
         public final long ms;
         public final String error;
+        /** v1.27: this failure was a CONNECT failure (the ADB lane
+         *  itself is down), as opposed to a stream failure on a live
+         *  connection. execute() never retries connect failures. */
+        public final boolean connectFailed;
 
         Result(boolean ok, String stdoutTail, long ms, String error) {
+            this(ok, stdoutTail, ms, error, false);
+        }
+
+        Result(boolean ok, String stdoutTail, long ms, String error,
+               boolean connectFailed) {
             this.ok = ok;
             this.exit = -1;
             this.stdoutTail = stdoutTail;
             this.ms = ms;
             this.error = error;
+            this.connectFailed = connectFailed;
         }
+    }
+
+    // ---- fail-fast ADB health gate --------------------------------
+    // v1.27 (docs/lag-diagnosis-2026-11-18.md) built this gate when
+    // consumption dialed the discovered WI-FI address: off that
+    // network the address was a blackhole and libadb's connect
+    // burned ~130 s per attempt against it (2026-11-18: nav_open
+    // 260 s wall). The gate answered "can a connect plausibly
+    // succeed" with Wi-Fi state — and thereby made the whole lane
+    // Wi-Fi-bound, stranding every shell template and self_update
+    // staging whenever the phone was on cellular, even though the
+    // connection itself is loopback to the phone's own adbd.
+    //
+    // v1.43 corrects the model: the endpoint's PORT is the only
+    // network-shaped state, and the dial is 127.0.0.1. The gate now
+    // refuses fast only when a connect genuinely cannot succeed —
+    // no discovered port yet, or a connect failure inside the last
+    // 60 s (the fail-fast against a dead port is kept). Wi-Fi state
+    // is NOT a gate input anymore: a shell lane that reports down
+    // on cellular is a defect, never an expected state. Null
+    // return = plausibly ready (proceed to connect).
+
+    public static String adbUnavailableReason(Context ctx) {
+        try {
+            if (isConnected(ctx)) return null;
+            String ep = Store.get(ctx, Store.K_ADB_ENDPOINT, "").trim();
+            if (endpointPort(ep) <= 0) {
+                return "no discovered adb endpoint (wireless debugging"
+                        + " off, or mDNS discovery has not landed yet)";
+            }
+            long failAt = Store.getLong(ctx, Store.K_ADB_CONNECT_FAIL_AT, 0);
+            if (failAt > 0 && System.currentTimeMillis() - failAt < 60_000) {
+                return "adb connect failed within the last 60s";
+            }
+            return null;
+        } catch (Exception e) {
+            return null; // never let the gate itself block the lane
+        }
+    }
+
+    /** Report-grade readiness: connected now, or the gate is clean
+     *  AND a connect succeeded within the last 15 minutes. */
+    public static boolean adbReady(Context ctx) {
+        try {
+            if (isConnected(ctx)) return true;
+            if (adbUnavailableReason(ctx) != null) return false;
+            long okAt = Store.getLong(ctx, Store.K_ADB_CONNECT_OK_AT, 0);
+            return okAt > 0 && System.currentTimeMillis() - okAt < 15 * 60_000;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Network transition (AdbBridge NetworkCallback, any transport
+     * loss). v1.43: a NO-OP for lane health, deliberately. The lane
+     * is a loopback connection to the phone's own adbd; a Wi-Fi or
+     * cellular transition cannot kill a 127.0.0.1 socket, and
+     * flagging the lane down on one was the v1.27 behavior that made
+     * the lane read "wifi-bound" in every report off Wi-Fi. (The
+     * one historical exception — a connection established via the
+     * Wi-Fi host variant — dies with its socket if Wi-Fi drops;
+     * isConnected() then reads false and the next execute()
+     * reconnects loopback-first, which is the correct recovery.)
+     * K_ADB_DOWN is never set anymore; the report field remains for
+     * shape compatibility and reads false.
+     */
+    public static void onNetworkLost(Context ctx) {
+        BridgeLog.log(ctx, "SHELL", "network lost: loopback lane is "
+                + "network-independent; connection + health flags untouched");
     }
 
     /**
@@ -341,22 +512,44 @@ public final class LoopbackAdb {
      * call this with anything that did not pass the gate.
      */
     public static Result execute(Context ctx, String[] argv) {
+        // v1.27 fail-fast gate: when the lane is provably down
+        // (off Wi-Fi, stale endpoint, fresh connect failure), fail
+        // in well under a second with the typed adb_unavailable
+        // error instead of burning ~130 s per connect attempt
+        // against a blackholed address (2026-11-18 incident).
+        if (!isConnected(ctx)) {
+            String why = adbUnavailableReason(ctx);
+            if (why != null) {
+                BridgeLog.log(ctx, "SHELL", "adb gate: " + why);
+                return new Result(false, why, 0, "adb_unavailable");
+            }
+        }
         Result r = executeOnce(ctx, argv, false);
         if (r.ok) return r;
+        if (r.connectFailed) {
+            // v1.27: NO second pass on a connect failure — the
+            // retry is what doubled 130 s into 260 s on 2026-11-18.
+            return new Result(false, r.stdoutTail, r.ms, "adb_unavailable");
+        }
         // v1.4.1: one clean retry on a fresh connection from the other
         // source address (loopback <-> Wi-Fi). Every allowlisted
         // template is idempotent (absolute sets and reads), so a retry
         // after an ambiguous transport failure cannot double-apply.
+        // (Stream failures on a live connection only — see above.)
         BridgeLog.log(ctx, "SHELL", "execute retrying once on a fresh connection (alt host first)");
         reap(ctx);
         Result r2 = executeOnce(ctx, argv, true);
+        if (!r2.ok && r2.connectFailed) {
+            return new Result(false, r2.stdoutTail, r2.ms, "adb_unavailable");
+        }
         return r2.ok ? r2 : r;
     }
 
     private static Result executeOnce(Context ctx, String[] argv, boolean altFirst) {
         long t0 = System.currentTimeMillis();
         if (!ensureConnected(ctx, altFirst)) {
-            return new Result(false, "", System.currentTimeMillis() - t0, "not connected");
+            return new Result(false, "", System.currentTimeMillis() - t0,
+                    "not connected", true);
         }
         String cmdline = String.join(" ", argv);
         Future<Result> fut = IO.submit(() -> {

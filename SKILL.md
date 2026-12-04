@@ -2315,22 +2315,29 @@ with shot/fetch instead. On the HA lane, enqueue via the
 targets the box relay and does not reach HA-enrolled devices).
 
 **Keep the screen awake while driving (Jonathan's order,
-2026-12-03):** a screen-driving session must not die to the lock
+2026-12-03; lane framing corrected the same night by his ADB-fix
+order):** a screen-driving session must not die to the lock
 screen mid-task. Protocol, in order:
-1. Shell lane ready (phone on Wi-Fi, ADB endpoint live): read the
-   current timeout first (`settings_get system
-   screen_off_timeout`), raise it for the session
-   (`settings_put system screen_off_timeout 1800000`), and RESTORE
-   the original value before the session ends — a raised timeout
-   left behind is a defect, not a convenience.
-2. Shell lane down (`adb_unavailable`, e.g. phone on cellular —
-   `settings_*` are shell-only templates): keep the command cadence
-   tight so real interactions keep resetting the idle timer, drop a
-   harmless status-bar keep-alive tap (`screen_tap 500 12`) into any
-   idle gap over ~60 s, watch screen state in the DA report /
-   `screen_status`, and if the screen does lock, recover with the
-   `unlock` verb (wakes + unlocks, verified end state) instead of
-   declaring the session dead.
+1. Shell lane ready (the normal state on ANY network since the
+   v1.43.0 loopback fix; `settings_*` ride it): read the current
+   timeout first (`settings_get system screen_off_timeout`),
+   raise it for the session (`settings_put system
+   screen_off_timeout 1800000`), and RESTORE the original value
+   before the session ends — a raised timeout left behind is a
+   defect, not a convenience.
+2. Shell lane down (`adb_unavailable`): a down lane is a DEFECT
+   to report, never an expected network condition — the bridge
+   is loopback and works on cellular since v1.43.0, so do not
+   narrate "the phone is on cellular" as an explanation. While
+   it is down, keep the command cadence tight so real
+   interactions keep resetting the idle timer, drop a harmless
+   status-bar keep-alive tap (`screen_tap 500 12`) into any idle
+   gap over ~60 s, watch screen state in the DA report /
+   `screen_status`, and if the screen does lock, recover with
+   the `unlock` verb (wakes + unlocks, verified end state)
+   instead of declaring the session dead — and surface the lane
+   failure itself as a bug, with the report's `adb` block as
+   evidence.
 3. Either way, verify by read-back (report `screen_on`, a fresh
    frame), never by assuming the last command kept it awake.
 
@@ -3017,3 +3024,73 @@ install is now:
    reports from a retired device prove nothing about a new one.
 
 Full record: `docs/v1.42-vm-direct-2026-12-03.md`.
+
+## v1.43.0 — visible takeover, loopback ADB lane, aura PiP return (2026-12-03)
+
+Three changes, all Jonathan's orders on 2026-12-03. Full record:
+`docs/v1.43-takeover-visibility-2026-12-03.md`.
+
+1. **Takeover visibility (`TakeoverUi`).** A takeover session runs
+   from the first screen action (input, shot, or stream start) to
+   `screen_stop` / stream teardown / 45 s idle. During a session:
+   every successful tap draws a ripple at the exact point and every
+   swipe draws its trail (~1 s), on a touch-transparent
+   `TYPE_ACCESSIBILITY_OVERLAY` attached via the accessibility
+   service (no draw-over-apps grant; hooks in `ScreenGestures`, on
+   success only). The overlay composites into `takeScreenshot()`
+   frames, and a shot within 15 s of an action re-draws that point
+   as a marker first, so returned frames document where Muse
+   tapped. A live pill rides the session: an ongoing notification
+   (id 7413) whose text is the current action in plain words from
+   the pure `TakeoverUi.actionText` ("Stef is tapping in Kindle",
+   "Stef is reading the screen"), promoted reflectively to an
+   Android 16 Live Update (`Notification.ProgressStyle` +
+   `setRequestPromotedOngoing` + short critical text "Stef";
+   manifest declares `POST_PROMOTED_NOTIFICATIONS`) so it surfaces
+   in the status-bar pill and Samsung's Now Bar; standard ongoing
+   notification elsewhere. The DA report snapshot carries a
+   `takeover` object. Outside a session: no overlay, no pill.
+2. **Loopback ADB lane fix.** The v1.27 gate that refused the shell
+   lane when `wifi_ip` was empty or the stored endpoint's host
+   differed from the current Wi-Fi address is GONE. The lane
+   consumes only the discovered PORT (`LoopbackAdb.endpointPort`)
+   and dials `connectOrder(...)`: 127.0.0.1 first and always; the
+   stored Wi-Fi host is a second attempt only while it equals the
+   current Wi-Fi address (the off-network blackhole guard in that
+   form only). `adbUnavailableReason` refuses only on "no port
+   discovered yet" or a connect failure inside 60 s; network-loss
+   callbacks never reap the socket or stamp the lane down
+   (`Store.adbDown` is legacy, always false now). **A down shell
+   lane is a defect to report, never a network condition to
+   narrate**; the earlier "Wi-Fi-bound by design" framing (a side
+   chat the same day) is superseded.
+3. **Aura-foreground PiP return fix** (bug record:
+   `docs/bug-aura-foreground-home-kick-2026-12-03.md`).
+   `VoiceState.returnCase` (pure `classifyReturn(rawForeground,
+   returnableTarget)`): `RETURN_AURA` when the RAW foreground is
+   `com.facebook.aura` (raw wins over a returnable app),
+   `RETURN_APP` for a returnable target, `RETURN_HOME` otherwise.
+   The aura PiP step taps aura's own minimize/PiP control in
+   place; fallback is RECENTS (never HOME) + relaunch aura, then a
+   verify step with one recovery relaunch. HOME remains only for
+   `RETURN_HOME` and failed app relaunches. VoiceLauncher logs the
+   case distinctly.
+
+**Gates:** the harness was reconstructed as
+`tools/run-gate-suite.sh` (compile ALL app sources + the suite
+against android-35, run on a plain JVM): baseline v1.42 sources
+387 PASS; +26 visibility/lane cases = 413; +8 aura cases =
+**421 PASS, 0 FAIL, ALL_PASS**.
+
+**Build:** versionCode 59 / 1.43.0; APK 6,310,797 bytes, SHA-256
+bea28838721adb04c62e56aa5a77dc0d4685c09f3d770f5be2a4b034a3ea4487,
+123 app classes, family cert. **Install on the Fold8 is BLOCKED by
+v1.42's own gate:** the enqueued self_update downloaded and died at
+`stage_cp_failed` / `adb_unavailable` (stored endpoint
+10.12.0.205:41929 vs Wi-Fi 192.168.1.192) — the defect this build
+fixes, in stale-endpoint form. Unblock: PC ADB `adb install -r`,
+or a Wi-Fi/wireless-debugging toggle so mDNS re-discovers on the
+current network, then re-enqueue the same self_update. Pending
+until install lands: the cellular shell round-trip + self_update
+past-cp proof, the takeover frame evidence, and the live aura
+voice_call test (Muse app open; session speaks; he ends in Muse).

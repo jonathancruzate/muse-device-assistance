@@ -1,0 +1,591 @@
+package com.jonathancruzate.metamusedeviceassistance;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
+import android.view.View;
+
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * TakeoverUi — v1.43: when Muse drives this phone, the driving is
+ * VISIBLE (Jonathan's order, 2026-12-03, from the Twilight session:
+ * "when you take over the phone, your swipes and taps are visible
+ * and we leverage the live activities api so you show what you're
+ * doing like the muse chrome extension in a live activity pill").
+ *
+ * Two surfaces, both bounded by a takeover SESSION:
+ *
+ * 1. Touch indicators. Every screen input that actually dispatches
+ *    (tap, swipe, find_tap — via ScreenGestures, so the bridge lane
+ *    and the streaming fast lane both count) draws on an overlay: a
+ *    ring + dot ripple for a tap, an animated trail for a swipe,
+ *    fading in about a second. The overlay window is a
+ *    TYPE_ACCESSIBILITY_OVERLAY attached through the app's own
+ *    accessibility service (no separate draw-over-apps grant — the
+ *    accessibility grant the screen module already requires is the
+ *    gate), flagged NOT_TOUCHABLE + NOT_FOCUSABLE: it can never
+ *    intercept or block a touch. It exists only while a session is
+ *    active.
+ *
+ * 2. The live pill. An ongoing notification (id 7413, channel
+ *    "takeover") that says in plain words what Stef is doing right
+ *    now ("Stef is tapping in Kindle", "Stef is reading the
+ *    screen"). On Android 16+ it is built as a Live Update:
+ *    Notification.ProgressStyle + setRequestPromotedOngoing(true)
+ *    (both applied reflectively — this project compiles against
+ *    API 35, and every reflective step is guarded, so older builds
+ *    simply get the standard ongoing notification), which surfaces
+ *    it as the status-bar pill and in Samsung's Now Bar. The
+ *    POST_PROMOTED_NOTIFICATIONS permission is declared in the
+ *    manifest.
+ *
+ * Session model: a session begins at the first screen action (any
+ * input, a shot, or a stream start) and ends on screen_stop /
+ * stream end, or after IDLE_TIMEOUT_MS with no screen action. No
+ * session = no overlay window, no pill, zero footprint — exactly
+ * the pre-v1.43 behavior. Everything here fails soft: any error is
+ * logged once and the underlying gesture proceeds untouched; this
+ * class can never break a command.
+ */
+public final class TakeoverUi {
+    private TakeoverUi() {}
+
+    /** Idle gap after which a takeover session (and its pill +
+     *  overlay) ends on its own. */
+    public static final long IDLE_TIMEOUT_MS = 45_000;
+    /** A shot re-marks the last action point when it is this fresh,
+     *  so the frame Muse reads shows where the last action landed
+     *  even if the live ripple already faded. */
+    public static final long SHOT_MARKER_WINDOW_MS = 15_000;
+
+    private static final int NOTIF_ID = 7413;
+    private static final String CHANNEL = "takeover";
+    private static final long TAP_LIFE_MS = 1200;
+    private static final long SWIPE_FADE_MS = 500;
+
+    // ---- session state (statics; mutated on the UI thread except
+    // where noted) -------------------------------------------------
+    private static volatile boolean sessionActive = false;
+    private static volatile long sessionStartedAt = 0;
+    private static volatile long lastActivityAt = 0;
+    private static volatile String lastText = "";
+    private static volatile boolean overlayOk = false;
+    private static volatile boolean overlayLoggedDown = false;
+    private static volatile int[] lastPointPx = null;
+    private static volatile long lastPointAt = 0;
+    private static volatile String cachedPkg = null;
+    private static volatile String cachedLabel = "";
+
+    private static HandlerThread uiThread;
+    private static Handler ui;
+    private static FxView fxView;
+
+    private static final Runnable END_RUNNABLE = () -> endSessionInternal();
+
+    private static synchronized Handler ui() {
+        if (ui == null) {
+            uiThread = new HandlerThread("takeover-ui");
+            uiThread.start();
+            ui = new Handler(uiThread.getLooper());
+        }
+        return ui;
+    }
+
+    // ---- pure text (gate-suite tested) -----------------------------
+
+    /** The pill's plain-words line for one action kind. Pure: no
+     *  Android calls, so the gate suite can pin the wording. */
+    public static String actionText(String kind, String keyName, String appLabel) {
+        String base;
+        if (kind == null) kind = "";
+        switch (kind) {
+            case "tap":
+            case "find_tap":
+                base = "Stef is tapping";
+                break;
+            case "swipe":
+                base = "Stef is swiping";
+                break;
+            case "text":
+                base = "Stef is typing";
+                break;
+            case "read":
+                base = "Stef is reading the screen";
+                break;
+            case "viewing":
+                base = "Stef is viewing this screen";
+                break;
+            case "begin":
+                base = "Stef is taking over this screen";
+                break;
+            case "key":
+                base = keyText(keyName);
+                break;
+            default:
+                base = "Stef is driving this phone";
+                break;
+        }
+        if (appLabel != null && !appLabel.isEmpty()
+                && ("tap".equals(kind) || "find_tap".equals(kind)
+                    || "swipe".equals(kind) || "text".equals(kind))) {
+            base = base + " in " + appLabel;
+        }
+        return base;
+    }
+
+    private static String keyText(String name) {
+        if (name == null) return "Stef is driving this phone";
+        switch (name) {
+            case "back": return "Stef went back";
+            case "home": return "Stef went home";
+            case "recents": return "Stef opened recents";
+            case "notifications": return "Stef opened notifications";
+            case "quick_settings": return "Stef opened quick settings";
+            case "lock": return "Stef locked the screen";
+            default: return "Stef is driving this phone";
+        }
+    }
+
+    // ---- action entry points (called from ScreenGestures /
+    // ScreenRouter / ScreenCaptureService, on their threads) --------
+
+    public static void tapFx(Context ctx, int xPx, int yPx) {
+        rememberPoint(xPx, yPx);
+        onAction(ctx, "tap", () -> {
+            FxView v = fxView;
+            if (v != null) v.addTap(xPx, yPx);
+        });
+    }
+
+    public static void swipeFx(Context ctx, int x1, int y1, int x2, int y2,
+                               long durMs) {
+        rememberPoint(x2, y2);
+        onAction(ctx, "swipe", () -> {
+            FxView v = fxView;
+            if (v != null) v.addSwipe(x1, y1, x2, y2, durMs);
+        });
+    }
+
+    public static void findTapFx(Context ctx, int[] pointPx) {
+        if (pointPx != null && pointPx.length == 2) {
+            rememberPoint(pointPx[0], pointPx[1]);
+            final int x = pointPx[0], y = pointPx[1];
+            onAction(ctx, "find_tap", () -> {
+                FxView v = fxView;
+                if (v != null) v.addTap(x, y);
+            });
+        } else {
+            onAction(ctx, "find_tap", null);
+        }
+    }
+
+    public static void keyFx(Context ctx, String name) {
+        onAction(ctx, "key:" + (name == null ? "" : name), null);
+    }
+
+    public static void textFx(Context ctx) {
+        onAction(ctx, "text", null);
+    }
+
+    /** screen_shot: the pill says Stef is reading; the session
+     *  counts a shot as activity like any other action. */
+    public static void onRead(Context ctx) {
+        onAction(ctx, "read", null);
+    }
+
+    /** MediaProjection stream start: a viewing session. */
+    public static void onStreamingStart(Context ctx) {
+        onAction(ctx, "viewing", null);
+    }
+
+    /**
+     * Called by ScreenRouter.shot BEFORE the snapshot: if the last
+     * action point is fresh, re-show it as a marker ripple and give
+     * the overlay a beat to composite, so the captured frame itself
+     * documents where the last action landed. Blocks the calling
+     * (bridge) thread briefly; a shot already blocks for seconds.
+     */
+    public static void replayLastPoint(Context ctx) {
+        try {
+            int[] p = lastPointPx;
+            if (p == null) return;
+            if (System.currentTimeMillis() - lastPointAt > SHOT_MARKER_WINDOW_MS) return;
+            if (!sessionActive) return;
+            final CountDownLatch done = new CountDownLatch(1);
+            final int x = p[0], y = p[1];
+            ui().post(() -> {
+                FxView v = fxView;
+                if (v != null) v.addTap(x, y);
+                done.countDown();
+            });
+            done.await(500, TimeUnit.MILLISECONDS);
+            Thread.sleep(320);
+        } catch (Exception ignored) {}
+    }
+
+    /** Explicit session end (screen_stop, stream teardown). */
+    public static void endSession(Context ctx) {
+        try {
+            ui().post(() -> endSessionInternal());
+        } catch (Exception ignored) {}
+    }
+
+    // ---- session core (UI thread) ----------------------------------
+
+    private static void rememberPoint(int x, int y) {
+        lastPointPx = new int[]{x, y};
+        lastPointAt = System.currentTimeMillis();
+    }
+
+    private static void onAction(Context ctx, String kindWire,
+                                   Runnable fx) {
+        try {
+            final Context app = ctx.getApplicationContext();
+            final String kind = kindWire.startsWith("key:")
+                    ? "key" : kindWire;
+            final String keyName = kindWire.startsWith("key:")
+                    ? kindWire.substring(4) : null;
+            ui().post(() -> {
+                long now = System.currentTimeMillis();
+                lastActivityAt = now;
+                if (!sessionActive) beginSessionInternal(app, now);
+                if (fx != null) {
+                    try { fx.run(); } catch (Exception ignored) {}
+                }
+                String label = currentAppLabel(app);
+                String text = actionText(kind, keyName, label);
+                lastText = text;
+                postPill(app, text);
+                Handler h = ui;
+                if (h != null) {
+                    h.removeCallbacks(END_RUNNABLE);
+                    h.postDelayed(END_RUNNABLE, IDLE_TIMEOUT_MS);
+                }
+            });
+        } catch (Exception ignored) {}
+    }
+
+    private static void beginSessionInternal(Context app, long now) {
+        sessionActive = true;
+        sessionStartedAt = now;
+        attachOverlayInternal(app);
+        BridgeLog.log(app, "SCREEN", "takeover session started (v1.43 visibility)");
+    }
+
+    private static void endSessionInternal() {
+        if (!sessionActive && fxView == null) return;
+        sessionActive = false;
+        sessionStartedAt = 0;
+        lastText = "";
+        detachOverlayInternal();
+        Context c = lastCtx;
+        if (c != null) {
+            try {
+                NotificationManager nm = (NotificationManager)
+                        c.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.cancel(NOTIF_ID);
+            } catch (Exception ignored) {}
+            BridgeLog.log(c, "SCREEN", "takeover session ended");
+        }
+    }
+
+    private static volatile Context lastCtx;
+
+    private static void attachOverlayInternal(Context app) {
+        lastCtx = app;
+        if (fxView != null) return;
+        VoiceAccessibilityService s = VoiceAccessibilityService.instance;
+        if (s == null) {
+            if (!overlayLoggedDown) {
+                overlayLoggedDown = true;
+                BridgeLog.log(app, "SCREEN", "takeover overlay unavailable: "
+                        + "accessibility service not running (pill still posts)");
+            }
+            overlayOk = false;
+            return;
+        }
+        try {
+            FxView v = new FxView(s);
+            if (s.attachFxOverlay(v)) {
+                fxView = v;
+                overlayOk = true;
+            } else {
+                overlayOk = false;
+                BridgeLog.log(app, "SCREEN", "takeover overlay attach refused");
+            }
+        } catch (Exception e) {
+            overlayOk = false;
+            BridgeLog.log(app, "SCREEN", "takeover overlay attach failed: "
+                    + e.getClass().getSimpleName() + " " + e.getMessage());
+        }
+    }
+
+    private static void detachOverlayInternal() {
+        FxView v = fxView;
+        fxView = null;
+        overlayOk = false;
+        if (v == null) return;
+        VoiceAccessibilityService s = VoiceAccessibilityService.instance;
+        if (s != null) {
+            try { s.detachFxOverlay(v); } catch (Exception ignored) {}
+        }
+    }
+
+    // ---- the pill ---------------------------------------------------
+
+    private static String currentAppLabel(Context app) {
+        try {
+            VoiceAccessibilityService s = VoiceAccessibilityService.instance;
+            if (s == null) return "";
+            String pkg = s.foregroundPackageRaw();
+            if (pkg == null || pkg.isEmpty()) return cachedLabel;
+            if (pkg.equals(cachedPkg)) return cachedLabel;
+            String label = "";
+            try {
+                ApplicationInfo ai = app.getPackageManager()
+                        .getApplicationInfo(pkg, 0);
+                CharSequence cs = app.getPackageManager()
+                        .getApplicationLabel(ai);
+                if (cs != null) label = cs.toString();
+            } catch (Exception ignored) {}
+            if (label.isEmpty()) {
+                int dot = pkg.lastIndexOf('.');
+                label = dot >= 0 ? pkg.substring(dot + 1) : pkg;
+            }
+            cachedPkg = pkg;
+            cachedLabel = label;
+            return label;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static void postPill(Context app, String text) {
+        try {
+            NotificationManager nm = (NotificationManager)
+                    app.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            NotificationChannel ch = new NotificationChannel(
+                    CHANNEL, "Stef is driving", NotificationManager.IMPORTANCE_DEFAULT);
+            ch.setSound(null, null);
+            ch.setDescription("Live status while Muse drives this phone");
+            nm.createNotificationChannel(ch);
+            Intent open = new Intent(app, MainActivity.class);
+            PendingIntent pi = PendingIntent.getActivity(app, 7413, open,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            Notification.Builder b = new Notification.Builder(app, CHANNEL)
+                    .setSmallIcon(android.R.drawable.presence_video_online)
+                    .setContentTitle("Stef is driving this phone")
+                    .setContentText(text)
+                    .setContentIntent(pi)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true);
+            applyLiveUpdateStyle(b, text);
+            nm.notify(NOTIF_ID, b.build());
+        } catch (Exception e) {
+            BridgeLog.log(app, "SCREEN", "takeover pill failed: "
+                    + e.getClass().getSimpleName() + " " + e.getMessage());
+        }
+    }
+
+    /**
+     * Android 16 Live Updates, reflectively (this project compiles
+     * against API 35, where ProgressStyle / setRequestPromotedOngoing
+     * do not exist yet). Every step is guarded: any miss leaves the
+     * standard ongoing notification, which is the documented
+     * fallback. POST_PROMOTED_NOTIFICATIONS is declared in the
+     * manifest; promotion itself is the platform's call.
+     */
+    private static void applyLiveUpdateStyle(Notification.Builder b, String text) {
+        if (Build.VERSION.SDK_INT < 36) return;
+        try {
+            Class<?> psClass = Class.forName("android.app.Notification$ProgressStyle");
+            Object style = psClass.getConstructor().newInstance();
+            boolean styled = false;
+            try {
+                psClass.getMethod("setProgressIndeterminate", boolean.class)
+                        .invoke(style, true);
+                styled = true;
+            } catch (NoSuchMethodException ignored) {}
+            if (!styled) {
+                try {
+                    psClass.getMethod("setProgress", int.class).invoke(style, 50);
+                } catch (Exception ignored) {}
+            }
+            b.setStyle((Notification.Style) style);
+        } catch (Exception ignored) {}
+        try {
+            Notification.Builder.class
+                    .getMethod("setRequestPromotedOngoing", boolean.class)
+                    .invoke(b, true);
+        } catch (Exception ignored) {}
+        try {
+            Notification.Builder.class
+                    .getMethod("setShortCriticalText", CharSequence.class)
+                    .invoke(b, "Stef");
+        } catch (Exception ignored) {}
+    }
+
+    // ---- reporting ----------------------------------------------------
+
+    /** Report/UI state: session facts only, never frame data. */
+    public static JSONObject snapshot() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("active", sessionActive);
+            o.put("overlay", overlayOk);
+            if (sessionStartedAt > 0) o.put("started_at", sessionStartedAt);
+            if (!lastText.isEmpty()) o.put("last_action", lastText);
+            if (lastActivityAt > 0) o.put("last_action_at", lastActivityAt);
+        } catch (Exception ignored) {}
+        return o;
+    }
+
+    public static String statusText() {
+        if (!sessionActive) return " takeover=off";
+        return " takeover=on overlay=" + overlayOk
+                + " last=\"" + lastText + "\"";
+    }
+
+    // ---- the overlay view ----------------------------------------------
+
+    /**
+     * Full-screen, never-touchable canvas for the touch indicators.
+     * Effects age out on their own; the draw loop runs only while at
+     * least one effect is alive.
+     */
+    public static final class FxView extends View {
+        private static final class Fx {
+            boolean swipe;
+            int x1, y1, x2, y2;
+            long t0;      // SystemClock.uptimeMillis at dispatch
+            long durMs;   // swipe stroke duration (taps: 0)
+            long lifeMs() {
+                return swipe ? durMs + SWIPE_FADE_MS : TAP_LIFE_MS;
+            }
+        }
+
+        private final List<Fx> effects = new ArrayList<>();
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint trailPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float density;
+
+        public FxView(Context ctx) {
+            super(ctx);
+            density = ctx.getResources().getDisplayMetrics().density;
+            ringPaint.setStyle(Paint.Style.STROKE);
+            trailPaint.setStyle(Paint.Style.STROKE);
+            trailPaint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        private float dp(float v) { return v * density; }
+
+        public void addTap(int x, int y) {
+            Fx f = new Fx();
+            f.swipe = false;
+            f.x1 = x; f.y1 = y;
+            f.t0 = SystemClock.uptimeMillis();
+            synchronized (effects) { effects.add(f); }
+            postInvalidate();
+        }
+
+        public void addSwipe(int x1, int y1, int x2, int y2, long durMs) {
+            Fx f = new Fx();
+            f.swipe = true;
+            f.x1 = x1; f.y1 = y1; f.x2 = x2; f.y2 = y2;
+            f.durMs = Math.max(50, durMs);
+            f.t0 = SystemClock.uptimeMillis();
+            synchronized (effects) { effects.add(f); }
+            postInvalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            long now = SystemClock.uptimeMillis();
+            boolean alive = false;
+            synchronized (effects) {
+                Iterator<Fx> it = effects.iterator();
+                while (it.hasNext()) {
+                    Fx f = it.next();
+                    long age = now - f.t0;
+                    if (age > f.lifeMs()) {
+                        it.remove();
+                        continue;
+                    }
+                    alive = true;
+                    if (f.swipe) drawSwipe(canvas, f, age);
+                    else drawTap(canvas, f, age);
+                }
+            }
+            if (alive) postInvalidateDelayed(16);
+        }
+
+        private void drawTap(Canvas canvas, Fx f, long age) {
+            float p = age / (float) TAP_LIFE_MS; // 0..1
+            float ease = 1f - (1f - p) * (1f - p);
+            int alpha = (int) (255 * (1f - p));
+            // Expanding ring: white core stroke + accent outer stroke
+            // so it reads on light and dark content alike.
+            float r = dp(9 + 30 * ease);
+            ringPaint.setStrokeWidth(dp(2.5f));
+            ringPaint.setColor(Color.argb(alpha, 255, 255, 255));
+            canvas.drawCircle(f.x1, f.y1, r + dp(1.5f), ringPaint);
+            ringPaint.setColor(Color.argb(alpha, 0xE8, 0x5A, 0x8C));
+            canvas.drawCircle(f.x1, f.y1, r, ringPaint);
+            // Center dot, shrinking slightly as the ring expands.
+            float dr = dp(7 - 2.5f * p);
+            dotPaint.setStyle(Paint.Style.FILL);
+            dotPaint.setColor(Color.argb(alpha, 0xE8, 0x5A, 0x8C));
+            canvas.drawCircle(f.x1, f.y1, dr, dotPaint);
+            dotPaint.setColor(Color.argb(alpha, 255, 255, 255));
+            canvas.drawCircle(f.x1, f.y1, dr * 0.45f, dotPaint);
+        }
+
+        private void drawSwipe(Canvas canvas, Fx f, long age) {
+            float frac;
+            int alpha;
+            if (age < f.durMs) {
+                frac = age / (float) f.durMs;
+                alpha = 235;
+            } else {
+                frac = 1f;
+                float fp = (age - f.durMs) / (float) SWIPE_FADE_MS;
+                alpha = (int) (235 * (1f - fp));
+            }
+            float ex = f.x1 + (f.x2 - f.x1) * frac;
+            float ey = f.y1 + (f.y2 - f.y1) * frac;
+            trailPaint.setStrokeWidth(dp(5));
+            trailPaint.setColor(Color.argb(alpha, 255, 255, 255));
+            canvas.drawLine(f.x1, f.y1, ex, ey, trailPaint);
+            trailPaint.setStrokeWidth(dp(3));
+            trailPaint.setColor(Color.argb(alpha, 0xE8, 0x5A, 0x8C));
+            canvas.drawLine(f.x1, f.y1, ex, ey, trailPaint);
+            dotPaint.setStyle(Paint.Style.FILL);
+            dotPaint.setColor(Color.argb(alpha, 0xE8, 0x5A, 0x8C));
+            canvas.drawCircle(f.x1, f.y1, dp(5), dotPaint);
+            canvas.drawCircle(ex, ey, dp(6.5f), dotPaint);
+            dotPaint.setColor(Color.argb(alpha, 255, 255, 255));
+            canvas.drawCircle(ex, ey, dp(3), dotPaint);
+        }
+    }
+}

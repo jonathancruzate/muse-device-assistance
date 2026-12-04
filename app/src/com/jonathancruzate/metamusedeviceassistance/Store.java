@@ -54,7 +54,7 @@ public final class Store {
     public static final String K_ADB_WIFI_IP = "adb_wifi_ip";
     // v1.27 lag fix (docs/lag-diagnosis-2026-11-18.md): ADB lane
     // health bookkeeping for the fail-fast gate + report visibility.
-    public static final String K_ADB_DOWN = "adb_down";                 // Wi-Fi loss reaped the lane (NetworkCallback)
+    public static final String K_ADB_DOWN = "adb_down";                 // legacy: pre-v1.43 Wi-Fi loss set this; v1.43 never sets it (loopback lane)
     public static final String K_ADB_CONNECT_FAIL_AT = "adb_connect_fail_at"; // epoch ms of the last failed connect pass
     public static final String K_ADB_CONNECT_OK_AT = "adb_connect_ok_at";     // epoch ms of the last successful connect
 

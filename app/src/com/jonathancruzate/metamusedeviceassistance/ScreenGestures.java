@@ -22,6 +22,11 @@ import java.io.ByteArrayOutputStream;
  * service's input pump) turn the reason into a command result /
  * BridgeLog line. The accessibility service does nothing at all
  * unless one of these is called — no new always-on behavior.
+ *
+ * v1.43: every SUCCESSFUL input also notifies TakeoverUi, which
+ * draws the touch indicator + updates the live pill. The hooks sit
+ * here, in the single facade both input lanes share, so a gesture
+ * is visualized exactly when (and only when) it dispatches.
  */
 public final class ScreenGestures {
     private ScreenGestures() {}
@@ -68,8 +73,11 @@ public final class ScreenGestures {
         if (s == null) return "accessibility_not_running";
         int[] d = displaySize(ctx);
         if (d == null) return "no_display_metrics";
-        boolean ok = s.screenTapPx(toPx(nx, d[0]), toPx(ny, d[1]));
-        return ok ? null : "gesture_refused";
+        int px = toPx(nx, d[0]), py = toPx(ny, d[1]);
+        String err = s.screenTapPx(px, py);
+        // v1.43: a dispatched tap is VISIBLE (takeover indicator).
+        if (err == null) TakeoverUi.tapFx(ctx, px, py);
+        return err;
     }
 
     /** One stroke between normalized coords. Returns null on success. */
@@ -78,9 +86,12 @@ public final class ScreenGestures {
         if (s == null) return "accessibility_not_running";
         int[] d = displaySize(ctx);
         if (d == null) return "no_display_metrics";
-        boolean ok = s.screenSwipePx(toPx(nx1, d[0]), toPx(ny1, d[1]),
-                toPx(nx2, d[0]), toPx(ny2, d[1]), ms);
-        return ok ? null : "gesture_refused";
+        int x1 = toPx(nx1, d[0]), y1 = toPx(ny1, d[1]);
+        int x2 = toPx(nx2, d[0]), y2 = toPx(ny2, d[1]);
+        String err = s.screenSwipePx(x1, y1, x2, y2, ms);
+        // v1.43: a dispatched swipe draws its trail (takeover UI).
+        if (err == null) TakeoverUi.swipeFx(ctx, x1, y1, x2, y2, ms);
+        return err;
     }
 
     /** A global action by wire name (gate-validated vocabulary).
@@ -89,6 +100,8 @@ public final class ScreenGestures {
         VoiceAccessibilityService s = service();
         if (s == null) return "accessibility_not_running";
         boolean ok = s.screenGlobal(name);
+        // v1.43: no point to draw for a global key; the pill speaks.
+        if (ok) TakeoverUi.keyFx(ctx, name);
         return ok ? null : "global_action_refused";
     }
 
@@ -97,7 +110,10 @@ public final class ScreenGestures {
     public static String typeText(Context ctx, String text) {
         VoiceAccessibilityService s = service();
         if (s == null) return "accessibility_not_running";
-        return s.screenTypeText(text);
+        String err = s.screenTypeText(text);
+        // v1.43: typing shows on the pill (never the text itself).
+        if (err == null) TakeoverUi.textFx(ctx);
+        return err;
     }
 
     /** Tap the node whose text or content-description exactly matches
@@ -107,6 +123,8 @@ public final class ScreenGestures {
         VoiceAccessibilityService s = service();
         if (s == null) return "accessibility_not_running";
         boolean ok = s.screenFindTap(label);
+        // v1.43: ripple at the node the service actually hit.
+        if (ok) TakeoverUi.findTapFx(ctx, s.lastFindTapPointPx);
         return ok ? null : "label_not_found";
     }
 

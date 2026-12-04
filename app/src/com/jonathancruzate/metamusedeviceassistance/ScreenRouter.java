@@ -208,6 +208,11 @@ public final class ScreenRouter {
         if (!ScreenGestures.accessibilityRunning()) {
             return refuse("accessibility_not_running", t0);
         }
+        // v1.43: a shot is a takeover action too — the pill says
+        // "Stef is reading the screen", and a fresh marker re-draws
+        // the last action point so THIS frame shows where it landed.
+        TakeoverUi.onRead(ctx);
+        TakeoverUi.replayLastPoint(ctx);
         ScreenGestures.Frame f = ScreenGestures.snapshot(ctx);
         if (f == null) {
             Store.put(ctx, Store.K_SCREEN_LAST_ERROR, "snapshot_failed_or_secure_window");
@@ -253,6 +258,9 @@ public final class ScreenRouter {
     }
 
     private static LoopbackAdb.Result stop(Context ctx, long t0) {
+        // v1.43: an explicit stop ends the takeover session too —
+        // pill cancelled, overlay detached, immediately.
+        TakeoverUi.endSession(ctx);
         ScreenState.stopRequested = true;
         try {
             ctx.stopService(new Intent(ctx, ScreenCaptureService.class));
@@ -332,6 +340,7 @@ public final class ScreenRouter {
         if (err != null && !err.isEmpty()) sb.append(" last_error=").append(err);
         String li = Store.get(ctx, Store.K_SCREEN_LAST_INPUT, "");
         if (li != null && !li.isEmpty()) sb.append(" last_input=").append(li);
+        sb.append(TakeoverUi.statusText());
         if (DeviceProfile.isTv(ctx)) sb.append(" tv_profile=true");
         return sb.toString();
     }
@@ -356,6 +365,8 @@ public final class ScreenRouter {
                 o.put("last_input", li);
                 o.put("last_input_at", Store.getLong(ctx, Store.K_SCREEN_LAST_INPUT_AT, 0));
             }
+            // v1.43: takeover visibility state (session + overlay).
+            o.put("takeover", TakeoverUi.snapshot());
         } catch (Exception ignored) {}
         return o;
     }
