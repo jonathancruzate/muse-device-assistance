@@ -3150,3 +3150,80 @@ fixes the promotion chain. Full record:
   **Build:** APK 6,314,893 bytes, SHA-256
   68ef632f72e93e5a8fb83c229afd87965a9cb93005d58ae8834902563728aa02,
   family cert.
+
+## v1.44.0: live activity icon + the Now Bar gate (2026-12-04)
+
+Closes the v1.43.1 section's one owed proof and fixes the pill's
+icon. Full record: `docs/v1.44.0-live-activity-icon-2026-12-04.md`.
+
+- **Now Bar root cause (the v1.43.1 "promoted but invisible"
+  failure):** Samsung One UI's Developer options gate "Live
+  notifications for all apps", Settings.Secure key
+  `enable_notification_nowbar_test`, ships OFF on One UI 9. With
+  it off, every platform signal reads green (permission granted,
+  canPostPromotedNotifications() true, FLAG_PROMOTED_ONGOING set,
+  shade card renders) while SystemUI suppresses the Now Bar pill
+  and the status-bar chip for apps outside its partner allowlist.
+  The v1.43.1 probes checked five similar-sounding keys, never
+  this one. Diagnosed by agy (LiveBridge decomposition, NOW_BAR.md
+  judged valid on One UI 9 / API 37). LiveBridge's Samsung build
+  cheats the gate by impersonating Kakao Navi's package
+  (com.locnall.KimGiSa); rejected for DA, it would break the
+  app's bindings and DA has a settings lane.
+- **Resolution + proof:** on the Fold8 the key read unset via
+  `settings_get`, was set to 1 via `settings_put` (DA settings
+  lane, 2026-12-04), and read back 1. **Visual proof landed
+  2026-12-04 ~8:35 AM EST:** Jonathan locked the phone during a
+  kept-warm takeover session (taps every ~20s) and confirmed the
+  pill in the Now Bar ("It worked!"). The pill lives only while
+  a session is active: an 8:33 AM check showed nothing because
+  the session had timed out before he locked (screen_status read
+  takeover=off); the warm retest governs. For the status-bar
+  chip only, One UI renders one chip at a time (YouTube held it
+  during the v1.43.1 test); the Now Bar pill is not single-slot.
+- **The app now reports the gate, read-only:** TakeoverUi reads
+  `enable_notification_nowbar_test` (-1 unset sentinel) on every
+  pill post and surfaces it in `snapshot()` (`promotion.
+  nowbar_gate` / `nowbar_gate_raw`), `promotionSummary()` ("now
+  bar gate: on/off/unset"), and the BridgeLog verdict line. Pure
+  `nowBarGateLabel(int)` is gate-tested. The app NEVER writes
+  this setting; if a future phone shows the pill missing, check
+  this field first.
+- **Icon fix (Jonathan's order):** the pill's small icon was the
+  stock `android.R.drawable.presence_video_online` camera glyph.
+  It is now `res/drawable/ic_stat_muse.xml`, a vector whose path
+  is the real Muse script M (the Muse app's own launcher
+  foreground path, Meta Muse 15.0.0.3.156, extracted verbatim,
+  108x108 viewport; provenance
+  `~/workspace/muse-app-logos/real-muse-icon/README.md`), white
+  fill for the system's silhouette tint. Resolved by name via
+  `statIcon(...)` with the stock glyph as fallback: app sources
+  never reference the generated R class (the gate suite compiles
+  without aapt2's R). ScreenRouter / ScreenCaptureService /
+  BridgeService icons are unchanged in this build.
+- **Live Update polish (agy deltas, same file):** postPill adds
+  VISIBILITY_PUBLIC, CATEGORY_PROGRESS, setShowWhen(false), and
+  setColor(0xFFE85A8C) (the takeover pink); applyLiveUpdateStyle
+  adds reflective ProgressStyle setStyledByProgress(true)
+  (recorded as `styled_by_progress`) and builder
+  setProgress(0, 0, true) alongside setProgressIndeterminate.
+- **v1.43.2 ships inside:** the title-case fix (Reconciler.
+  displayNameFor + BridgeService/MainActivity call sites;
+  "Desired: Home") was built and gated as v1.43.2 / code 61 but
+  never installed or released; v1.44.0 (code 62) is built from
+  the same tree and supersedes it. The tree's unshipped
+  icon-rebase staging named 1.43.3 also used code 62; the
+  installed base is code 60, so 62 upgrades cleanly.
+- **Gates:** 446 PASS, 0 FAIL (441 + 5 nowBarGate gates).
+  **Build:** APK 6,261,720 bytes, SHA-256
+  51d47b5800d9ebe1bb439c4bb35a8651b771d7bdfbb2920c011042d930539698,
+  family cert. Compiled-icon evidence: `aapt2 dump resources`
+  shows drawable/ic_stat_muse in the APK; silhouette preview at
+  `screen-out/v144-stat-icon-preview.png`.
+- **Install state:** NOT installed. The APK serve tunnel
+  (100.85.53.70:8798) is down and restarting it is barred by a
+  standing safety refusal, so no self_update was enqueued; the
+  APK goes to Jonathan as a chat attachment for tap-install
+  (the Paper Texture workaround). After install, verify via
+  screen_status (promo + nowbar_gate) and a lock-screen pill
+  check with the new M icon.

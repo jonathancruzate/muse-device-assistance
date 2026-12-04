@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.View;
 
 import org.json.JSONObject;
@@ -64,6 +65,21 @@ import java.util.concurrent.TimeUnit;
  *    promotionState(...), and surfaces it in snapshot(), the app
  *    UI, and BridgeLog on change.
  *
+ * v1.44.0: the pill's small icon is the real Muse script M
+ *    (res/drawable/ic_stat_muse.xml, the Muse app's own launcher
+ *    path, extracted verbatim; through v1.43.x the pill shipped the
+ *    stock presence_video_online camera glyph, Jonathan 2026-12-04:
+ *    "Fix the live activity icon"). The post also carries the
+ *    LiveBridge parity fields (VISIBILITY_PUBLIC,
+ *    CATEGORY_PROGRESS, setShowWhen(false), the pink setColor,
+ *    ProgressStyle setStyledByProgress + builder
+ *    setProgress(0,0,true)) and RECORDS Samsung's Now Bar gate
+ *    (Settings.Secure enable_notification_nowbar_test) ships OFF
+ *    on One UI 9 and silently suppresses the Now Bar pill +
+ *    status-bar chip for non-allowlisted apps while every platform
+ *    check reads green; read-and-report only, this app never
+ *    writes that setting).
+ *
  * Session model: a session begins at the first screen action (any
  * input, a shot, or a stream start) and ends on screen_stop /
  * stream end, or after IDLE_TIMEOUT_MS with no screen action. No
@@ -109,6 +125,8 @@ public final class TakeoverUi {
     private static volatile boolean promoStyleOk = false;
     private static volatile boolean promoRequestOk = false;
     private static volatile boolean promoCriticalOk = false;
+    private static volatile boolean promoStyledOk = false;
+    private static volatile int promoNowBarGate = -1;
     private static volatile String promoFailure = "";
     private static volatile String promoLoggedKey = "";
 
@@ -192,6 +210,44 @@ public final class TakeoverUi {
     /** First SDK with Live Updates (Android 16). */
     public static final int LIVE_UPDATE_MIN_SDK = 36;
 
+    /**
+     * Samsung One UI's Now Bar gate for third-party Live Updates:
+     * Developer options "Live notifications for all apps" writes
+     * this Settings.Secure key. It ships OFF (0 or unset) on
+     * One UI 8.5/9; while off, the platform still grants promotion
+     * (canPostPromotedNotifications() true, FLAG_PROMOTED_ONGOING
+     * set, the shade card renders) but One UI SystemUI suppresses
+     * the Now Bar pill and the status-bar chip for apps outside
+     * its partner allowlist. That was the v1.43.1 "promoted but
+     * invisible" root cause (diagnosed by agy, 2026-12-04). The
+     * app READS and REPORTS this key only — it never writes it;
+     * the Fold8's key was set to 1 by hand through the DA settings
+     * lane on 2026-12-04 and the pill rendered on the next
+     * lock-screen check.
+     */
+    public static final String NOWBAR_GATE_KEY =
+            "enable_notification_nowbar_test";
+
+    /** Pure: label for one raw gate value. -1 is the unset
+     *  sentinel (the key was never written on this device). */
+    public static String nowBarGateLabel(int raw) {
+        if (raw == 1) return "on";
+        if (raw == 0) return "off";
+        if (raw == -1) return "unset";
+        return "unknown(" + raw + ")";
+    }
+
+    /** Live read of the Now Bar gate, -1 sentinel for unset.
+     *  Null when the read itself failed. READ ONLY. */
+    public static Integer nowBarGateValue(Context ctx) {
+        try {
+            return Settings.Secure.getInt(
+                    ctx.getContentResolver(), NOWBAR_GATE_KEY, -1);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** Pure: ask for the permission only where it exists and is
      *  not yet held. */
     public static boolean shouldRequestPromotedPermission(int sdkInt,
@@ -260,6 +316,9 @@ public final class TakeoverUi {
         String s = "permission " + (g ? "GRANTED" : "not granted")
                 + " · platform can-post promoted: "
                 + (cp == null ? "unknown" : cp.toString());
+        Integer gate = nowBarGateValue(ctx);
+        s += " · now bar gate: "
+                + (gate == null ? "unknown" : nowBarGateLabel(gate));
         if (!"not_posted".equals(promoState)) {
             s += " · last pill: " + promoState;
         }
@@ -494,6 +553,22 @@ public final class TakeoverUi {
         }
     }
 
+    /**
+     * The pill's small icon: the real Muse M (ic_stat_muse),
+     * resolved by name. App sources never reference the generated
+     * R class (the gate suite compiles them without aapt2's R),
+     * and a failed lookup falls back to the stock glyph rather
+     * than breaking the post.
+     */
+    private static int statIcon(Context app) {
+        try {
+            int id = app.getResources().getIdentifier(
+                    "ic_stat_muse", "drawable", app.getPackageName());
+            if (id != 0) return id;
+        } catch (Exception ignored) {}
+        return android.R.drawable.presence_video_online;
+    }
+
     private static void postPill(Context app, String text) {
         try {
             NotificationManager nm = (NotificationManager)
@@ -513,19 +588,31 @@ public final class TakeoverUi {
             promoStyleOk = false;
             promoRequestOk = false;
             promoCriticalOk = false;
+            promoStyledOk = false;
             promoFailure = "";
             promoPermGranted = promotedPermissionGranted(app);
             promoCanPost = canPostPromoted(app);
+            Integer gate = nowBarGateValue(app);
+            if (gate != null) promoNowBarGate = gate;
             Intent open = new Intent(app, MainActivity.class);
             PendingIntent pi = PendingIntent.getActivity(app, 7413, open,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             Notification.Builder b = new Notification.Builder(app, CHANNEL)
-                    .setSmallIcon(android.R.drawable.presence_video_online)
+                    .setSmallIcon(statIcon(app))
                     .setContentTitle("Stef is driving this phone")
                     .setContentText(text)
                     .setContentIntent(pi)
                     .setOngoing(true)
-                    .setOnlyAlertOnce(true);
+                    .setOnlyAlertOnce(true)
+                    // v1.44.0 (LiveBridge parity, from the agy
+                    // decomposition): public lock-screen visibility,
+                    // progress category, no timestamp, and the pink
+                    // accent that tints the One UI pill/chip, the
+                    // same pink as the touch-overlay effects.
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setCategory(Notification.CATEGORY_PROGRESS)
+                    .setShowWhen(false)
+                    .setColor(0xFFE85A8C);
             applyLiveUpdateStyle(b, text);
             nm.notify(NOTIF_ID, b.build());
             recordPromotionVerdict(app);
@@ -541,7 +628,7 @@ public final class TakeoverUi {
         String state = promotionState(Build.VERSION.SDK_INT,
                 promoPermGranted, promoCanPost, promoStyleOk, promoRequestOk);
         promoState = state;
-        String key = state + "|" + promoFailure;
+        String key = state + "|" + promoFailure + "|" + promoNowBarGate;
         if (!key.equals(promoLoggedKey)) {
             promoLoggedKey = key;
             BridgeLog.log(app, "SCREEN", "promotion state=" + state
@@ -551,6 +638,8 @@ public final class TakeoverUi {
                     + " style=" + promoStyleOk
                     + " request=" + promoRequestOk
                     + " critical=" + promoCriticalOk
+                    + " styled=" + promoStyledOk
+                    + " nowbar_gate=" + nowBarGateLabel(promoNowBarGate)
                     + (promoFailure.isEmpty() ? "" : " failure=" + promoFailure));
         }
     }
@@ -568,6 +657,9 @@ public final class TakeoverUi {
      */
     private static void applyLiveUpdateStyle(Notification.Builder b, String text) {
         if (Build.VERSION.SDK_INT < LIVE_UPDATE_MIN_SDK) return;
+        // v1.44.0: the builder-side indeterminate progress that
+        // LiveBridge pairs with its indeterminate ProgressStyle.
+        b.setProgress(0, 0, true);
         try {
             Class<?> psClass = Class.forName("android.app.Notification$ProgressStyle");
             Object style = psClass.getConstructor().newInstance();
@@ -580,6 +672,15 @@ public final class TakeoverUi {
             if (!styled) {
                 psClass.getMethod("setProgress", int.class).invoke(style, 50);
                 styled = true;
+            }
+            // v1.44.0: styled-by-progress, reflectively like the
+            // rest; recorded in promoStyledOk, never swallowed.
+            try {
+                psClass.getMethod("setStyledByProgress", boolean.class)
+                        .invoke(style, true);
+                promoStyledOk = true;
+            } catch (Exception e) {
+                notePromoFailure("styledByProgress", e);
             }
             b.setStyle((Notification.Style) style);
             promoStyleOk = true;
@@ -626,6 +727,9 @@ public final class TakeoverUi {
             p.put("style_applied", promoStyleOk);
             p.put("request_applied", promoRequestOk);
             p.put("critical_text_applied", promoCriticalOk);
+            p.put("styled_by_progress", promoStyledOk);
+            p.put("nowbar_gate", nowBarGateLabel(promoNowBarGate));
+            p.put("nowbar_gate_raw", promoNowBarGate);
             if (!promoFailure.isEmpty()) p.put("last_failure", promoFailure);
             o.put("promotion", p);
         } catch (Exception ignored) {}

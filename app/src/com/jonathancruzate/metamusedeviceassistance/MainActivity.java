@@ -924,7 +924,7 @@ public class MainActivity extends Activity {
         sb.append("Last dump: ").append(gtAt == 0 ? "never" : fmt.format(new Date(gtAt)))
           .append(" · parse ok: ").append(Store.getBool(this, Store.K_GT_PARSE_OK, false)).append('\n');
         sb.append("\nDesired (from relay)\n");
-        sb.append("Mode: ").append(Store.get(this, Store.K_DESIRED_MODE, "—"))
+        sb.append("Mode: ").append(Reconciler.displayNameFor(Store.get(this, Store.K_DESIRED_MODE, "—")))
           .append(" · seq ").append(Store.getLong(this, Store.K_DESIRED_SEQ, -1))
           .append(" · fetched ").append(desiredAt == 0 ? "never" : fmt.format(new Date(desiredAt)))
           .append('\n');

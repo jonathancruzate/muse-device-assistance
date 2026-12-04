@@ -45,6 +45,25 @@ public final class Reconciler {
         }
     }
 
+    /** Display name for a house (Relay) mode id, for user-facing status
+     *  text: the same names the observed side renders via
+     *  resolveObservedMode. "away" has no Samsung Mode (it is the Switch
+     *  Away latch) but still gets a display name here; an unknown id
+     *  renders title-cased instead of raw; placeholders ("?", "—",
+     *  empty) pass through untouched. (v1.43.2: the status line printed
+     *  the desired id raw — "Mode: Home · Desired: home" — while the
+     *  observed side rendered the display name. Jonathan, 2026-12-04:
+     *  "Fix title case.") */
+    public static String displayNameFor(String houseMode) {
+        if (houseMode == null) return "";
+        String mapped = samsungModeFor(houseMode);
+        if (mapped != null) return mapped;
+        String m = houseMode.trim();
+        if (m.equalsIgnoreCase("away")) return "Away";
+        if (m.isEmpty() || m.equals("?") || m.equals("—")) return houseMode;
+        return m.substring(0, 1).toUpperCase() + m.substring(1);
+    }
+
     /** Canonical Samsung mode name: the running list renders the Home mode
      *  as "At Home" while field 1 renders it "Home". */
     public static String canonicalMode(String mode) {

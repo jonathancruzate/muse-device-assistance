@@ -943,6 +943,45 @@ public class ShellAllowlistTest {
     expect(!ShellAllowlist.check("promoted_perm_grant", List.of("com.evil")).allowed,
             "v1.43.1 promoted_perm_grant arg refused");
 
+    // ---- v1.43.2: desired-mode display names (pure) ----
+    // The status line renders BOTH fields display-cased: observed via
+    // resolveObservedMode, desired via displayNameFor over the same
+    // mapping (Reconciler.samsungModeFor). v1.43.1 printed the raw id:
+    // "Mode: Home · Desired: home".
+    expect("Home".equals(com.jonathancruzate.metamusedeviceassistance.Reconciler.displayNameFor("home")),
+            "v1.43.2 display name: home -> Home");
+    expect("Sleep".equals(com.jonathancruzate.metamusedeviceassistance.Reconciler.displayNameFor("night")),
+            "v1.43.2 display name: night -> Sleep");
+    expect("Morning".equals(com.jonathancruzate.metamusedeviceassistance.Reconciler.displayNameFor("morning")),
+            "v1.43.2 display name: morning -> Morning");
+    expect("Away".equals(com.jonathancruzate.metamusedeviceassistance.Reconciler.displayNameFor("away")),
+            "v1.43.2 display name: away -> Away (latch still gets a name)");
+    expect("?".equals(com.jonathancruzate.metamusedeviceassistance.Reconciler.displayNameFor("?")),
+            "v1.43.2 display name: ? placeholder passes through");
+    expect("—".equals(com.jonathancruzate.metamusedeviceassistance.Reconciler.displayNameFor("—")),
+            "v1.43.2 display name: em-dash placeholder passes through");
+    expect("Mode: Home · Desired: Home · in_sync".equals(
+            "Mode: " + com.jonathancruzate.metamusedeviceassistance.Reconciler.resolveObservedMode("Home", "")
+            + " · Desired: " + com.jonathancruzate.metamusedeviceassistance.Reconciler.displayNameFor("home")
+            + " · in_sync"),
+            "v1.43.2 status line: both fields display-cased");
+
+    // ---- v1.44.0: Now Bar gate label (pure) ----
+    // Settings.Secure enable_notification_nowbar_test: 1 is the
+    // Developer-options "Live notifications for all apps" ON, 0 is
+    // explicitly off, -1 is the unset sentinel (key never written —
+    // the Fold8's state until 2026-12-04). Read-and-report only.
+    expect("on".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.nowBarGateLabel(1)),
+            "v1.44.0 nowbar gate: 1 -> on");
+    expect("off".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.nowBarGateLabel(0)),
+            "v1.44.0 nowbar gate: 0 -> off");
+    expect("unset".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.nowBarGateLabel(-1)),
+            "v1.44.0 nowbar gate: -1 -> unset");
+    expect("unknown(7)".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.nowBarGateLabel(7)),
+            "v1.44.0 nowbar gate: other values labelled raw");
+    expect("enable_notification_nowbar_test".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.NOWBAR_GATE_KEY),
+            "v1.44.0 nowbar gate: key literal");
+
     System.out.println(fails==0?"ALL_PASS":"FAILURES:"+fails);
   }
 }

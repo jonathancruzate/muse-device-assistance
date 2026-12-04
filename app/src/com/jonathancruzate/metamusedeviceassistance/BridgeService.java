@@ -310,7 +310,7 @@ public class BridgeService extends Service {
         }
         String mode = Reconciler.resolveObservedMode(
                 Store.get(this, Store.K_GT_MODE, "?"), Store.get(this, Store.K_GT_RUNNING, ""));
-        String desired = Store.get(this, Store.K_DESIRED_MODE, "?");
+        String desired = Reconciler.displayNameFor(Store.get(this, Store.K_DESIRED_MODE, "?"));
         String text = "Mode: " + mode + " · Desired: " + desired + " · " + v.state
                 + " (actuation live)";
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
