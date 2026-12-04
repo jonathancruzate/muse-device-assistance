@@ -1,5 +1,7 @@
 # Muse Device Assistance — ground truth, verified acks, ADB + Tailscale self-heal
 
+> **Phone-control guardrails (mirrored here 2026-11-26, Tending §24 C13):** **Never fire a MacroDroid webhook again.** MacroDroid is fully decommissioned (2026-11-26); the live phone action lane is Muse Device Assistance via the device relay. **The URL is a capability secret: anyone holding it can trigger his phone. Never print, paste, log, or send it anywhere; read the file at fire time.** The full guardrails and the absorbed phone host-script procedures (mode-sync.sh / routine-control.sh / battery-guardian.py, relay reads, device status reads) are in the final section of this skill.
+
 The phone-side control plane for Jonathan's Galaxy S24+ mode-sync
 system: the custom app that **complements MacroDroid** by owning the
 truth, the verification, and the reconciliation logic Samsung's gated
@@ -42,6 +44,9 @@ and use it). The in-repo copy is
 `~/workspace/muse-device-assistance/SKILL.md`; the installed copy is
 `~/workspace/custom-skills/local-muse-device-assistance/SKILL.md`. They
 are the same document — update both in the same handling, always.
+
+## API timeout / failure: fall back to the browser (Jonathan's order, 2026-12-03)
+A timeout is an API failure. When an API or connector call in this workflow times out, hangs, or fails after retries, retry the same work through the signed-in web surface in the browser, walking the lanes VM, then VPS, then PC (local-browser-lane-registry skill, rule 5), before declaring anything blocked. Per-item timeouts degrade to skips, never a crashed run.
 
 ## Identity and version source of truth
 
@@ -414,7 +419,7 @@ are the same document — update both in the same handling, always.
 
 **Bridge loop (`BridgeService`).** A 60-second foreground-service
 cycle: tick the ADB bridge, tick the Tailscale guard, fetch desired
-state from the Worker, evaluate the reconciler, pass the verdict to
+state from the relay, evaluate the reconciler, pass the verdict to
 the actuation gate, then report — on any change, and as a heartbeat at
 least every 15 minutes. Restarts on boot if it was left enabled
 (`service_on`). **Silence is itself a signal:** if reports stop, the
@@ -422,20 +427,19 @@ bridge service, battery exemption, or notification access is the
 suspect — investigate, don't assume a mode state. Force-stop kills it
 until a manual relaunch (platform design, same as MacroDroid).
 
-**Worker channel (`WorkerClient`)** — Muse's own Cloudflare Worker,
-no third-party relay. Default base URL entered on-device:
-`https://jonathancruzate.com/mode-sync`.
-**(2026-11-16 state: historical as a live description.** Since
-the 2026-11-09 transport cut the app is relay-only — its
-configured base is the box device relay, `WorkerClient` polls
-the relay for everything (mode-state, report POST, command
-channel; handlers ported verbatim from the Worker), and the
-Worker's `phonebridge:report` KV copy is frozen at 2026-11-10.
-The contract below is the wire shape both sides still speak;
-the live counterparty is the relay, never the Worker. VM-side
-Worker traffic uses `https://jonathancruzate.com/bridge` with
-per-lane secrets — see the device-assistance CONNECTOR.md
-Transport status closing note.)
+**Relay channel (`RelayClient`)** — the box device relay, no
+third-party service. (Renamed from `WorkerClient` in v1.39.0,
+2026-12-01: the mode-sync Cloudflare Worker this class originally
+spoke to was retired 2026-11-29, its routes deleted.) Since the
+2026-11-09 transport cut the app is relay-only — its configured
+base (entered on-device under "Relay settings") is the box device
+relay, `RelayClient` polls the relay for everything (mode-state,
+report POST, command channel; handlers ported verbatim from the
+Worker), and the Worker's `phonebridge:report` KV copy is frozen
+at 2026-11-10. The contract below is the wire shape both sides
+still speak; the live counterparty is the relay, never the
+Worker — see the device-assistance CONNECTOR.md Transport status
+closing note.)
 
 - `GET {base}/mode-state?secret=…` → consumes only
   `desired {mode, seq}` (the existing mode-sync Worker shape). House
@@ -444,11 +448,11 @@ Transport status closing note.)
   `{device:"phone-bridge", kind:"change"|"heartbeat"|"manual", ts,
   observed, desired, verdict, ack, plan, status, adb, tailscale}`
   where `ack` is true **only** when `verdict` is `in_sync`. The
-  mode-sync Worker's sanitizer keeps the report into KV
-  `phonebridge:report` (documented in
+  box relay's sanitizer keeps the report as its `phonebridge:report`
+  store record (documented in
   `docs/tailscale-guardian-2026-11-03.md`) — that report is Muse's
   normal server-side read of bridge state.
-- The Worker **secret is entered on-device in the app's setup screen
+- The relay **secret is entered on-device in the app's setup screen
   and stored only in the app's private preferences** (prefs file
   `bridge`). No secret is hardcoded in source or shipped in the APK,
   and it is never written to the log. Never extract, quote, or log it.
@@ -2134,6 +2138,80 @@ files_access gate → files_summary → organize download+documents
 never trash/delete, nothing leaves the phone; it reports as the
 Phone Files line alongside the Drive+OneDrive weekly report.
 
+**v1.36.0 — subfolder navigation + image fetch (built +
+installed + live-verified 2026-11-24, Jonathan's order after the
+ABG audit's phone pass hit both v1.24 limits).** Two extensions,
+no other namespace touched. (1) `files_list` navigates
+subfolders via an explicit marker: `files_list <folder> ::
+<segment...> [offset]` — without `::` the v1.24 shape
+(`<folder> [offset]`) is byte-for-byte unchanged. Each segment
+is ONE argv element (quote names with spaces), `FilePlan.segmentOk`
+rules (no separators / parent refs / dotfiles / controls), depth
+cap 4; the header gains `sub=<a/b>` and the router
+canonical-checks containment inside the mapped base (symlink
+defense). (2) `files_get <folder> [segment... ::] <name...>`
+fetches ONE image (jpg/jpeg/png/webp/gif) to Muse: the router
+hashes the original, POSTs base64-in-JSON to the relay's new
+`/files/fetch` route (screen-frame discipline; relay verifies
+SHA-256 + magic bytes, stores `store/files_fetch_latest.<ext>`
++ a `files:fetch` meta), and the result carries `size`,
+`sha256` (of the ORIGINAL) and `ref=files/fetch.bin`. Hard cap
+2,500,000 bytes, typed `files_too_large` above it — never
+downscaled or truncated, so the delivered bytes always verify
+against the reported hash. Typed errors: not_an_image,
+not_a_file, files_too_large, empty_file, bad_subfolder_path,
+files_upload_failed. Pull the delivered file with scp from the
+box store and sha256sum it before opening. Gate suite 332 PASS
+ALL_PASS (32 new); APK 6,290,317 B, SHA-256 b19968c1…57c3,
+family cert unchanged; self_update cmd-939e2b63, report
+2026-11-24T19:38:00Z shows 1.36.0/51 installed from code 50.
+Live proofs, singly: files_access granted; `files_list
+pictures :: Instagram` returned 35 real entries; `files_get` on
+a stats.fm share PNG delivered bytes whose VM-side SHA-256
+matched the phone-reported hash exactly, visually confirmed.
+Record: project `docs/v1.36-files-subfolders-fetch-2026-11-24.md`.
+GitHub Release v1.36.0 still owed via the browser lane
+(connector release tools are read-only, same as v1.35).
+
+**v1.38.0 — camera snapshots (built + installed 2026-11-29;
+`camera_status` live-verified, capture awaits Jonathan's
+enable).** Built from Jonathan's 2026-11-26 question (can Muse
+have camera access during a voice-mode call) under his standing
+PROCEED order. The voice session is audio-only, so the shape is:
+fire `camera_snap`, view the uploaded still, speak about it in
+the live session. Two native templates, gated by the dedicated
+`ShellAllowlist.checkCamera` (typed values, never shell text, no
+shell form): `camera_status` (no args; switch + CAMERA
+permission state; never captures; always answers) and
+`camera_snap [rear|front]` (default rear; Camera2, one still
+JPEG, largest size capped ~12 MP, downscaled/re-encoded only if
+over the 2,500,000-byte cap; result carries bytes, sha256,
+uploaded, ref=camera/snap.bin, id). Upload: POST to the relay's
+new `/camera/snap` (SHA-256 + JPEG magic verified relay-side,
+one snap slot `store/camera_snap_latest.jpg`, meta at
+`/camera/snap-meta`, binary at `/camera/snap.bin`) — pull the
+image from the box and verify its SHA-256 against the command
+result before viewing, exactly like files_get. Gates, both
+Jonathan's alone: the in-app **Camera switch** (default OFF;
+while off, `camera_snap` refuses `camera_module_disabled` —
+never flip it for him) and the CAMERA runtime permission
+(refuses `camera_permission_not_granted`). Busy camera refuses
+`camera_busy` once; TV/Duo refuse `profile_gated`. By design
+there is NO streaming and NO background/silent capture: one
+command, one photo, system camera indicators as normal.
+Report: `shell_bridge.camera {enabled, permission_granted,
+last_snap_at, last_status, last_sha256}`. Gate suite 348 PASS
+ALL_PASS (13 new); APK 6,298,509 B, SHA-256 97b50a68…46a5,
+family cert unchanged; self_update cmd-a99617ed, fresh report
+2026-11-29T10:43:17Z shows 1.38.0/53 installed from code 52
+with camera {enabled:false, permission_granted:false};
+`camera_status` cmd-842ea70b ok in 1 ms. First live snapshot
+waits on Jonathan: flip the Camera switch in the app's Camera
+(v1.38) section and grant the Camera permission prompt.
+Record: project `docs/v1.38-camera-snap-2026-11-29.md`. GitHub
+Release v1.38.0 still owed via the browser lane (connector
+release tools are read-only, same as v1.35 to v1.37).
+
 ## v1.25.0 — screen sharing + takeover (built + installed 2026-11-13)
 
 Jonathan's order (2026-11-13 19:59 EST): Muse can see the phone's
@@ -2213,6 +2291,49 @@ tailnet). Frames only ever go to the configured relay base;
 frames are never written to phone storage; the consent grant is
 memory-only, never persisted or logged.
 
+**HA endpoint screen routes (fixed 2026-12-03, the Fold8 Twilight
+setup):** the Fold8's configured base is this VM's Home Assistant
+(the v1.42 HA cutover), and the HA integration answered every screen
+route with a typed 501 — frames were silently dropped while the app
+reported `uploaded=true` (its `postFrame` counts any HTTP >= 200 as
+success, 501 included, so `uploaded=true` NEVER proves a frame
+landed; proof is fetching it back: fresh `received_ms` in
+`/screen/meta` + matching byte size). Implemented in the HA
+integration (`custom_components/muse_device_assistance/__init__.py`,
+backup `__init__.py.bak-20261203-screen`): POST `/screen/frame`
+(JPEG-magic-checked base64, stored as `.muse_screen/<device>.jpg`
+under the HA config dir), GET `/screen/frame.jpg`, GET
+`/screen/meta`, POST+GET `/screen/state`, POST+GET `/screen/input`
+(drain semantics, app re-validates on-device). Took one HA restart
+(~4 min stop+start). Live-verified the same night: `screen_shot`
+1080x815 frames fetched from HA and viewed, full Twilight setup
+driven by shot → tap/swipe → shot. `/screen/view` is still 501 on
+the HA endpoint (the box relay keeps its viewer); drive from chat
+with shot/fetch instead. On the HA lane, enqueue via the
+`muse_device_assistance.enqueue_command` service and poll
+`/phone-bridge/command-status` (the `tools/screen.sh` bridge lane
+targets the box relay and does not reach HA-enrolled devices).
+
+**Keep the screen awake while driving (Jonathan's order,
+2026-12-03):** a screen-driving session must not die to the lock
+screen mid-task. Protocol, in order:
+1. Shell lane ready (phone on Wi-Fi, ADB endpoint live): read the
+   current timeout first (`settings_get system
+   screen_off_timeout`), raise it for the session
+   (`settings_put system screen_off_timeout 1800000`), and RESTORE
+   the original value before the session ends — a raised timeout
+   left behind is a defect, not a convenience.
+2. Shell lane down (`adb_unavailable`, e.g. phone on cellular —
+   `settings_*` are shell-only templates): keep the command cadence
+   tight so real interactions keep resetting the idle timer, drop a
+   harmless status-bar keep-alive tap (`screen_tap 500 12`) into any
+   idle gap over ~60 s, watch screen state in the DA report /
+   `screen_status`, and if the screen does lock, recover with the
+   `unlock` verb (wakes + unlocks, verified end state) instead of
+   declaring the session dead.
+3. Either way, verify by read-back (report `screen_on`, a fresh
+   frame), never by assuming the last command kept it awake.
+
 **Build record:** versionCode 36 / 1.25.0; gate suite ALL_PASS
 incl. ~30 new screen cases; build guards green (86 app classes);
 APK `app/Muse-Device-Assistance-1.25.0.apk`, 6,125,733 bytes,
@@ -2225,11 +2346,13 @@ the command delivered; verified by the next report —
 same night (cmd-1af87f4d: `enabled=false accessibility=true
 streaming=false frames=0`).
 
-**NOT yet live-verified:** the see/control verbs themselves —
-they wait on Jonathan flipping the Screen sharing switch in the
-app (his step by design). The moment it flips, the owed proofs
-are: one `screen_shot` frame fetched + viewed, one tap, one
-stream start/stop cycle. Until then the connector keeps them
+**Live-verified 2026-12-03 (supersedes the not-yet note this
+replaced):** Jonathan flipped the Screen sharing switch and the
+accessibility grant on the Fold8; `screen_shot` frames were
+fetched + viewed and taps/swipes/find driven live through the HA
+endpoint routes above (the full Twilight setup). Still owed: one
+MediaProjection stream start/stop cycle (`screen_start` consent +
+streaming frames). Until then the connector keeps them
 EXTENSION-with-reason. TV profile refuses all screen ops.
 
 ## v1.26.0 — Duo companion: Surface Duo wake ritual (built 2026-11-14; NOT installed anywhere yet)
@@ -2388,7 +2511,7 @@ What an operator needs to know:
   install window, phone up on Wi-Fi/tailnet). Verification
   addendum lives in the execution record.
 
-## v1.28.0 — link_open: start a virtual-appointment session on the phone (built + staged 2026-11-19; installed later via the phone's update line, but the LIVE PROOF FAILED 2026-11-22 under active use — `bal_blocked`, unpinned-intent flaw; FIXED and live-verified in v1.31.1, see the v1.31.1 section)
+## v1.28.0 — link_open: start a virtual-appointment session on the phone (built + staged 2026-11-19; INSTALLED 2026-11-22 via the phone's update to v1.30.1, but LIVE PROOF FAILED 2026-11-22: cmd-12383262 + cmd-7718d414 both `bal_blocked` under active use — foreground stayed in Twitter/Gmail, never the meeting app; one anomalous ok read retracted after settle-verified re-reads. Launch-path fix in progress.)
 
 Execution record: `docs/v1.28-link-open-2026-11-19.md`. Built for
 Jonathan's virtual-appointment auto-join system (skill
@@ -2616,14 +2739,12 @@ voice-state.json carried over with watermarks intact).
 - **Install state**: Duo ONLY (read-back DA 1.31.0/45, plugin 1.0.0/1, DuoPanel 0.2.1/13). The S24+ stays on 1.30.1 and the Shield on 1.30.3; the slimmed core goes to the phone only after the Duo proves it, as a separate step.
 - **Verification (2026-11-22)**: relay round-trips of all four `duo_*` templates through the plugin; suppression on real USER_PRESENT wakes; the four-fact persistence bar (arm at 08:32:48Z → plugin force-stop → get still on, same set_at, `expires_at` = +12 h → lock/wake: suppressions 16 → 17, fires unchanged at 37, last evaluation `debug_suppressed`).
 - **Known gap (pre-existing, not a regression)**: after an in-place upgrade, BridgeService does not restart by itself (MainActivity starts it only when the service flag is off). Recover with the in-app Start bridge tap. Fix candidate for a later build: start-on-create when the flag is on but the service is dead.
-
 ## v1.31.1 — link_open launch fix: resolve-then-pin (built + installed on the PHONE + live-verified, 2026-11-22)
 
 - **What**: `link_open` (v1.28.0) failed its live proof on the phone under active use: the executor fired the ACTION_VIEW intent **unpinned**, and on this phone (S24+, Android 16 / One UI) an unpinned https VIEW from the background never foregrounds a handler — three attempts (cmd-12383262, cmd-7718d414, cmd-f38d0c1f) burned the full verify window with the foreground parked in Twitter/Gmail (`bal_blocked`). Differential probes the same hour proved the launch mechanism itself is fine: `app_launch` (explicit component) foregrounded Chrome and the Meet app reliably. Fix in `NativeCommands.openLink` only (the `checkLinkOpen` validator is byte-unchanged): **resolve-then-pin** — query the PackageManager for the URL's handlers, pick (1) the host's native meeting app when it handles the URL, (2) the system default when it is a real app (never a resolver package), (3) Chrome, then Samsung Internet, (4) any other non-resolver handler; `setPackage` the intent to the pick and launch as before. The foreground verify accepts the expected set plus the pinned target; the success string now reads `foreground=<pkg> host=<host> via=<pinned pkg>`; no handler at all is the new typed `no_handler` error. Record: `docs/v1.31.1-link-open-pin-fix-2026-11-22.md` (including the note on cmd-12383262's anomalous one-off ok read — best explanation: a double execution whose later bal_blocked result overwrote a first warm-state pass; unprovable from the surviving records, and the failure was treated as the truth).
 - **Build**: versionCode 46 / 1.31.1; gate suite **269 PASS, ALL_PASS** (gate unchanged); APK 6,286,221 bytes, SHA-256 `368d5b690f85ce121f3e8cf0cb40f0cbea8080f23ded2dd5ca26cb71f52d9dd6`, family cert unchanged.
 - **Install state**: PHONE — staged at `~/da-update-serve/` on the box, `self_update` cmd-a95e2a7f-c645-4ea5-8429-fd15fa9c584e, relay report of 2026-11-22T18:57:53Z reads `self_update {1.31.1, code 46, stage installed}` (phone v1.30.1 → v1.31.1, no hands on it). Side effect to know: this also brought the phone onto the v1.31 slimmed-core line (the Duo plugin duties stay Duo-gated; nothing Duo activates on the phone). Duo and Shield unchanged.
 - **Live proof (2026-11-22 ~14:00 EST)**: three `link_open https://meet.google.com/` runs, each read back after settling — cmd-4eaa434b ok, fg=Chrome via=tachyon, 334 ms (weak form: Chrome pre-state); cmd-deacd46a ok, fg=`com.google.android.apps.tachyon` via=tachyon, 408 ms (Gmail pre-state — a genuine switch into the Meet app); cmd-7b90d502 ok, fg=tachyon via=tachyon, 334 ms (Gmail pre-state again, spaced). Foreground sane afterward, queue empty. **link_open is live-verified; the v1.28 section's "NOT live-verified" label is superseded by this section.**
-
 ## v1.35.0: command-driven routine firing (built + installed on the PHONE 2026-11-24)
 
 Full record: `docs/v1.35-routine-fire-2026-11-24.md`. The MacroDroid retirement build: a generic Samsung Routine firing module in Device Assistance, recovered from the pre-v1.23 `RoutineFirer` (GitHub `jonathancruzate/muse-phone-bridge` @ 8cd7445) and generalized to a 16-key registry: sleep, home, away, morning, theater, driving, exercise, work, relax, before_bed, commute_home, commute_work, meeting, power_standard, power_max, status_full.
@@ -2637,21 +2758,193 @@ Full record: `docs/v1.35-routine-fire-2026-11-24.md`. The MacroDroid retirement 
 - **Installed on the phone** via self_update cmd-4fc54d34-24fe-418a-abe2-0d5c70212a63 (phone 1.33.0 code 48 to 1.35.0 code 50 in one step). Fresh relay report 2026-11-24T10:50:38Z: self_update stage installed, `routine_fire` present with all 16 keys unlinked and last_fire empty. The module is inert until Jonathan links routines in-app.
 - **Server-side prep (NOT activated):** mode-sync.sh, routine-control.sh, battery-guardian.py, and movie_bundle.py in the smart-home goal bin each gained a `PHONE_ACTUATOR` env switch (default `macrodroid`, live behavior unchanged; backups `*.bak-20261124-v135prep`). The `da` leg enqueues `routine_fire <key>` singly via phone-bridge-cmd.sh and verifies via the command result (done+ok) or, in mode-sync, the existing observed-report gate. Do NOT flip until all 16 keys are linked and read back in the report.
 - **Low Battery verdict:** nothing acts on MacroDroid's Low Battery status POST (battery-guardian samples the phone itself), and DA's battery push channel was removed in v1.33.0. The Low Battery macro needs no replacement. (The `BatteryPush.java` under `github-export/app/src` is a stale pre-v1.33 snapshot, not live source.)
+- **SUPERSEDED 2026-11-26 / 2026-11-29 / 2026-12-01 (the two bullets above are the Nov 24 state, kept for the record):** the `PHONE_ACTUATOR` switch was flipped to `da` as the live default in all four scripts on 2026-11-26 (MacroDroid fully decommissioned the same day), and **all 16 keys are linked**, verified live 2026-11-29 (MacroDroid decommissioning completion) and again 2026-12-01 on v1.39.0 (fresh relay reports 05:52Z and 06:15Z, `routine_fire.linked` 16/16 named). The module is LIVE, not inert. The canonical registry, owners, and firing discipline are the "Bixby Routines full registry" section immediately below.
 
-## v1.38.0 — camera snapshots (built + installed on the PHONE 2026-11-29)
+---
 
-Full record: `docs/v1.38-camera-snap-2026-11-29.md`. Built from Jonathan's 2026-11-26 question (can Muse have camera access during a voice-mode call) under his standing PROCEED order (2026-11-22). The voice session is audio-only and floats as PiP, so the shape is: fire `camera_snap`, view the uploaded still, speak about it in the live session.
+## Bixby Routines full registry — all 16 keys linked and leveraged (canonical, verified 2026-12-01)
 
-- **Two native templates** — `camera_status` (no args; module switch + CAMERA permission state; never captures; always answers) and `camera_snap [rear|front]` (default rear) — gated by the dedicated `ShellAllowlist.checkCamera` validator: typed values consumed by `CameraRouter`, NEVER shell text, no shell form.
-- **`CameraRouter`** (Camera2): one explicit command = one still JPEG (largest JPEG size capped ~12 MP, ImageReader surface only, ~800 ms AE/AWB settle, one still capture). Over the 2,500,000-byte cap it downscales (2560 px long edge) and re-encodes at falling quality until it fits. Typed refusals, never a crash: `camera_module_disabled`, `camera_permission_not_granted`, `camera_busy` (camera held by another app; one attempt, no retry), `profile_gated` (TV/Duo), `camera_unavailable`, `camera_open_timeout`, `camera_session_failed`, `camera_capture_timeout`, `camera_encode_failed`.
-- **Module switch is Jonathan's alone:** MainActivity "Camera (v1.38)" CheckBox on `Store.K_CAMERA_ENABLED`, default OFF; checking it fires the CAMERA permission request (code 76) when the grant is missing. Muse never flips it. CAMERA permission was declared in the manifest since v1.5; v1.38 makes it a real runtime permission for this module.
-- **Upload (`CameraTransport`):** POST {base}/camera/snap {facing, size, sha256, ts, data_b64} on the Store base+secret lane. Relay verifies SHA-256 + JPEG magic, stores one snap slot (`store/camera_snap_latest.jpg`, meta KV `camera:snap`, id = sha256 prefix + receive ms), serves `GET /camera/snap.bin` + `/camera/snap-meta`. The command result reports bytes, sha256, uploaded, ref=camera/snap.bin, id — verify the fetched bytes against the reported hash before viewing (files_get discipline).
-- **By design: NO streaming, NO background/silent capture.** One command, one photo, with the system's normal camera-in-use indicator.
-- **Report gains `shell_bridge.camera`** {enabled, permission_granted, last_snap_at, last_status, last_sha256} (state only). Relay sanitizer passthrough deployed to the box relay before the app (backup `server.js.bak-20261129-pre-camera`, service restarted active); mirror passthroughs in `relay-vm/` + `vm-endpoint/` copies.
-- **Build:** 116 app classes, guards passed, gate suite 348 PASS / 0 FAIL ALL_PASS (13 new camera checks), APK 6,298,509 bytes, SHA-256 `97b50a6850ffa0df8e41951574544e6fc443300e4d4d359e4aa7a04ba18246a5`, family signer unchanged.
-- **Installed on the phone** via self_update cmd-a99617ed-8802-4723-9d95-c03c6083e350. Fresh relay report 2026-11-29T10:43:17Z: self_update {1.38.0, code 53, stage installed, from_code 52}, `shell_bridge.camera {enabled:false, permission_granted:false, last_snap_at:0}` present. `camera_status` cmd-842ea70b live-verified ok (`enabled=false permission_granted=false`, 1 ms). No live `camera_snap` fired — the first snapshot waits on Jonathan flipping the Camera switch in-app and granting the CAMERA permission prompt.
+Device Assistance v1.39.0, fresh relay reports 2026-12-01T05:52Z and 06:15Z: `routine_fire.linked` names all 16 keys. Firing lane for every key: ONE explicit command, singly, never batched: `~/workspace/cloudflare-workers/mode-sync/phone-bridge-cmd.sh enqueue routine_fire <key>` (relay-only; the mode-sync Worker was retired 2026-11-29 and MacroDroid was decommissioned 2026-11-26 — never route routine actuation through either again).
+
+**Firing discipline (hard rules, every key, every caller):**
+1. **Check-first against a FRESH Device Assistance report** (`observed.raw_mode` / `observed.mode` + the running-routines list, via `bin/phone-status-read.py` or the relay report). Samsung Modes are mutually exclusive and Switch routines are momentary toggles: firing the already-current mode toggles it OFF. Skip-fire when the target state already holds.
+2. **Singly only.** One enqueue, await its done+ok command result, then verify on a **fresh post-fire report** (a sample at or after the fire). A command ack alone never proves the phone state.
+3. **Away is a latch with no Samsung Mode behind it.** mode-sync.sh §2.5 believed-state toggle-clear owns away transitions end to end; no other lane fires `away` directly.
+4. **Power exception:** `power_standard` / `power_max` are linked but are **not the lever** — the routine's power-saving action does not reliably land (Nov 29: 6 executed fires, 0 landings). Power saving is owned by battery-guardian.py's direct `settings_put global low_power` lane. No automation may fire routine_fire for power.
+5. There is NO auto-fire engine in the app by design; every fire comes from an owner lane below acting on its trigger.
+
+| Key | Linked Samsung routine | What it does | Owner automation / lane | Trigger condition | Verification read-back |
+|---|---|---|---|---|---|
+| sleep | Switch Sleep mode | Engages Sleep Mode (house Night) | mode-sync.sh `night` (sole writer); Night Guard algorithmic pass fed by bedtime-predict-evening + sleep cascade; mode-reconcile-backstop hook keeps it converged | Predicted/believed bedtime reached + home presence corroboration, no awake veto | Fresh DA report observed raw_mode = Sleep; mode-sync fresh-ack + observed gate |
+| home | Switch Home mode | Engages Home Mode | mode-sync.sh `home` (sole writer); presence/departure lanes call mode-sync only | Arrival home, morning exit from Sleep, drift repair | Fresh DA report observed raw_mode = Home (raw_mode wins over mode) |
+| away | Switch Away mode | Away latch (no Samsung Mode behind it) | mode-sync.sh `away` §2.5 believed-state toggle-clear (sole owner — no second away path) | Verified departure (departure-leg-watch hook, presence lanes) | mode-sync §2.5 latch state + fresh DA report running list |
+| morning | Turn on Wake-up time | Wake-up time button (momentary, ends on its own) | mode-sync.sh `morning` (sole writer) | Wake window / Get Up start in the sleep schedule | Fresh DA report observed = Morning; mode-sync ack gate |
+| theater | Switch Theater mode | Theater overlay for screenings | movie_bundle.py (apply = on, --restore = off); routine-control.sh on/off theater on-demand | A screening starts / ends (movie bundle lifecycle) | Shared believed state (routine-control-state.json) + fresh DA report running list names/clears Theater |
+| driving | Switch Driving mode | Driving mode overlay | routine-control.sh on/off driving (paired, check-first) | A driving leg starts / ends (departure handling, on-demand agent fire) | Believed state + fresh DA report running list |
+| exercise | Switch Exercise mode | Exercise mode overlay | routine-control.sh on/off exercise (paired, check-first) | A workout starts / ends (workout handling, on-demand agent fire) | Believed state + fresh DA report running list |
+| work | Switch Work mode | Work mode overlay | routine-control.sh on/off work (paired, check-first) | Work block starts / ends (calendar work handling, on-demand agent fire) | Believed state + fresh DA report running list |
+| relax | Switch Relax mode | Relax mode overlay | routine-control.sh on/off relax (paired, check-first) | A relax/wind-down context starts / ends (on-demand agent fire) | Believed state + fresh DA report running list |
+| before_bed | Turn on Before bed | Before-bed button (momentary) | Bedtime predictor (wind_down_at/before_bed_at) + mode-reconcile-backstop hook before-bed leg/wake; fired via routine-control.sh on before-bed | Predicted wind-down point (predicted bedtime minus the 45-minute Wind Down lead), gated on tonight's sleep-schedule window + fresh home fix + Phase 2 awake veto; ahead of and separate from the sleep fire (wired 2026-12-01) | Check-first on a fresh DA report; command done+ok result; momentary, no latch to read back |
+| commute_home | Turn on Commute to Home | Commute-to-home button (momentary) | Calendar event stream §9 commute decision (main agent executes via routine-control.sh on commute-home); departure-copilot.py --commute home | Confirmed departure on the work→home leg; replaces the driving fire for that leg, never both (wired 2026-12-01) | Check-first on a fresh DA report; command done+ok result; momentary |
+| commute_work | Turn on Commute to work | Commute-to-work button (momentary) | departure-leg-watch hook step b3; calendar stream §9 backstop; departure-copilot.py --commute work; commute-to-work-auto carries the intent in its output spec | Confirmed home departure to the office at the predicted leave-by; replaces the driving fire for that leg, never both (wired 2026-12-01) | Check-first on a fresh DA report; command done+ok result; momentary |
+| meeting | Meeting | Meeting routine (owns DND while it runs) | routine-control.sh on/off meeting (paired, check-first; never fire during a live meeting to test) | A meeting block starts / ends (calendar meeting handling, on-demand agent fire) | Believed state + fresh DA report running list |
+| power_standard | Switch Power saving standard | Power-saving switch routine | **NOT THE LEVER** — battery-guardian.py direct `settings_put global low_power 1` lane owns power saving | Guardian's charge-horizon logic wants standard power saving | DA report `phone_status.power_save` after the settings_put set (never a routine fire) |
+| power_max | Switch Power saving standard (same routine, intentional duplicate) | Same routine as power_standard | **NOT THE LEVER, manual-only** — max is never automatic (2026-11-22 order); guardian steps a believed-max phone down via settings_put | Jonathan's manual call only | DA report `phone_status.power_save` |
+| status_full | Device status full | Fires the full 19-field device-status dump | Every lane's read-back poke: mode-sync.sh verify loop, routine-control.sh sound_verify, battery-guardian sampling | Any lane needs fresh ground truth before/after a fire | The dump itself, parsed into the DA report's observed + phone_status |
+
+Full leverage audit and change log: `~/workspace/muse-device-assistance/docs/routine-leverage-map-2026-12-01.md`.
+
+---
+
+## Phone host-script procedures and status reads (absorbed from local-phone-automations, 2026-11-26, Tending §24 C13)
+
+Tombstone: Absorbed local-phone-automations on 2026-11-26 (Tending §24 run). Decision-engine verdict: MERGE-WITH-CONDITIONS. This section is append-only: the live content of the absorbed skill (host-script procedures for mode-sync.sh / routine-control.sh / battery-guardian.py / movie_bundle.py, relay reads via phone-status-read.py, and the Device status reads section) lives here now. The absorbed skill's MacroDroid history does NOT live here: it is preserved in full at `~/workspace/custom-skills/local-_archive/phone-automations-SKILL.md.full-20261126`, and `local-phone-automations` is now a pointer stub.
+
+### Guardrails (VERBATIM from local-phone-automations — hard rules, do not paraphrase away)
+
+> **RETIRED CHANNEL NOTICE (2026-11-26): MacroDroid is fully decommissioned.** Jonathan disabled the last macros on-phone (universal `Muse`, Mode Poll, Low Battery) on 2026-11-26, `PHONE_ACTUATOR=da` is the live default in mode-sync.sh / routine-control.sh / battery-guardian.py / movie_bundle.py, the webhooks file was archived to `hidden_files/retired/macrodroid-webhooks.json.archived-20261126`, and the Worker's legacy phone-lane secret acceptance was retired the same night (legacy secret now 403s; lane secrets only). **Never fire a MacroDroid webhook again.** The live phone action lane is Muse Device Assistance via the device relay: `routine_fire <key>` and `sound_set` through `~/workspace/cloudflare-workers/mode-sync/phone-bridge-cmd.sh`, owned by bin/mode-sync.sh (house modes), bin/routine-control.sh (routines, DND, ringer), and bin/battery-guardian.py (power saving). Phone ground truth (mode, power saving, ringer, battery) reads from the relay report (`observed` + `phone_status`) via bin/phone-status-read.py. Everything below about MacroDroid channels is history, kept for the record.
+
+**The URL is a capability secret: anyone holding it can trigger his phone. Never print, paste, log, or send it anywhere; read the file at fire time.**
+
+### mode-sync.sh operating rules (from the absorbed skill — the fire path is now the Device Assistance actuator per the guardrail notice above; the verification and one-writer rules are unchanged)
+
+- **House modes go through the layer, never raw fires.** `~/workspace/goals/manage-my-smart-home/bin/mode-sync.sh <home|away|night|morning> [source]` writes the desired mode to the relay, fires `routine_fire <key>` singly via Device Assistance (night maps to the `sleep` key), and verifies by fresh-report read-back. Raw routine fires outside mode-sync are only for repairing/testing the layer itself, with the reason recorded. (Pre-2026-11-26 text of this bullet described the retired Worker/webhook path.)
+- **ONE WRITER MEANS ONE — including on-device automation (the Nov 10–13 Sleep failure, root-caused 2026-11-13 02:57 EST):** the Muse Device Assistance app's Phase 2 actuation was armed in-app and fired the target Switch routine itself within seconds of every desired write — mode-sync.sh writes desired FIRST and fires its webhook seconds later, so every scripted mode change got two toggles of the same switch (app 02:57:31, script 02:57:36 on the proof run) and landed back where it started; his phone showed Sleep "for a second, then switches to home." Any component that can fire a Switch routine is a writer of house modes, wherever it runs — a shadow/reconcile loop that fires is NOT a shadow. Resolution (his order, same night): actuation disarmed in-app, then REMOVED from the app entirely (v1.23.0) so mode-sync.sh is the only writer by construction. Never reintroduce a second firing path against the same desired store; a future phone-side applier must REPLACE mode-sync's phone leg in the same change, never run alongside it.
+- **An ack proves a fire only if it is FRESH (2026-11-13):** verification requires actual.reported_at at or after the fire that claims it. mode-sync.sh enforces this (`fresh_ack_check`: Worker-KV-first reads, freshness gate on both in_sync and mode-match) — before the gate, its verify loop accepted a bare mode-match against the device-relay store whose actual froze at home on 2026-11-09, so HOME fires "verified" hollowly for four days while Sleep fires timed out unverified in the same loop. Any new verify/read-back path inherits this rule; status_full dumps remain ground truth over every store. **OBSERVED GATE (2026-11-16, after the second false verify that day):** a FRESH ack still only proves the macro ran (its body echoes the applied target), so mode-sync.sh's verify loop now also polls the Device Assistance `/phone-bridge/report` every iteration: a post-fire observed sample (the app's parse of the phone's own Modes dump) matching the target verifies on its own, a post-fire sample naming a different mode blocks ack verification and the run FAILS as FALSE-ACK, and the fresh-ack skip-fire is likewise blocked when a recent (≤30m) observed sample contradicts the ack. No observed sample at all = ack-only verification, logged as ACK-ONLY with the limit stated. Night/home only (proven observed vocabulary); backup `mode-sync.sh.bak-20261116-observed-verify`, fixtures 8/8, live-tested the same night. **OBSERVED-REQUIRED (2026-11-23, his "fix it all" after the 2026-11-22 19:19 Home sync ack-verified while the phone sat in mode None all evening):** for home/night the ack alone NEVER verifies anymore — the verify loop pokes `?do=status_full` (up to 2 pokes; the DA app parses that dump into the relay report's observed sample, proven live) and only an observed match verifies; a fresh ack with no observed sample by window end FAILS the run as unverified (the reconcile backstop owns retry). morning/away keep ack verification. Same run's companion fixes: the dead routines census (reader tombstoned since 2026-11-09) is short-circuited so it no longer burns 40-90s per run or pushes verified runs past caller timeouts before the state file writes; the Worker-KV mirror and KV mode-state reads went 15s -> 30s timeouts (+ one mirror retry) because the Worker intermittently answers in ~30s and the 15s cuts were manufacturing mirror failures and frozen-relay fallbacks. Backup `mode-sync.sh.bak-20261123-fixall`; live test 2026-11-23 00:51 EST: exit 0 in 3m03s, phone verified via DA observed after a status_full poke, mirror + platform + HA verified, state file written. **RAW WINS + toggle-off sequel (2026-11-23 01:00-01:08 EST, his report "home turned off again"):** that test run itself toggled Home off — its KV pre-read timed out, it fell back to the frozen relay ack, fired into the already-latched Switch Home, and the macro's run (KV-acked 00:52:28, after curl had logged the fire FAILED) flipped the latch off. The DA report then compounded it: its `mode` field read 'Home' while `raw_mode` read 'None' (the dump's running list merely names the 'At Home' routine), so the observed gate and the ack-only backstop both believed Home. Rules now in code: (1) observed predicates take **raw_mode over mode** whenever raw_mode is present — raw_mode is the dump's literal Current mode field; (2) mode-sync's OBSERVED SKIP-FIRE: a recent (≤30m) observed sample naming the target blocks re-fire whenever the ack pre-read is stale/missing; (3) the mode-reconcile backstop has an OBSERVED OVERRIDE: a fresh DA observed sample overrides the ack stores' in_sync verdict in both directions for home/night (backup `mode-reconcile-backstop.sh.bak-20261123-observed-override`). Repair run 01:04 EST verified end-to-end (skip blocked by observed 'none' → one fire → observed verify → dumps 01:06:59 + 01:08:51 read Home, held). Never fire a mode whose latch state is unverified when a fresh observed sample already names the target. **THIRD FAILURE + the override's own bug (2026-11-23 12:27 EST, his "mode sync is broken again"):** the phone's own Sleep/Wake-up cycle cleared Home in the morning (mode None at the 12:29 dump; house stayed Home) while the ack stores still claimed in_sync — and the backstop never healed it because the OBSERVED OVERRIDE installed at 01:03 was itself broken: for a stale/absent sample its python printed `" 0"`, `read` put `"0"` in OBS_MODE, the `-n` test passed, and it overwrote A_MODE/A_EPOCH/IN_SYNC with garbage on every poll (the tell: the stranded log's "actual age" ≈ the current epoch, A_EPOCH≈0; backstop inert 01:40→12:24, sightings 44). Fixes the same handling: (1) the override prints a **SKIP sentinel** for no-sample and the apply test requires `!= "SKIP"` — never let a two-field `read` receive an empty first field; (2) **OBSERVED SELF-POKE:** when the sample is stale/absent for a home/night desired, the backstop pokes one `status_full` (≤1/hour, sidecar `~/hooks/state/mode-reconcile-backstop-poke.json`), waits 20s, and re-reads, so its verdicts always rest on fresh ground truth instead of going blind 30 min after the last dump; (3) **latch desync is real:** a phone-side mode change (Sleep engaging, Wake-up exiting) clears the Mode but NOT the Switch routine's latch, so the next fire toggles the latch OFF and the mode stays None behind a fresh ack (the 12:34 run failed truthfully as FALSE-ACK); recovery is a second fire once the observed sample still reads none (12:41 run: verified via DA observed ~10s; independent dumps 12:43:10 + 12:44:31 read Current mode = Home, held). Rule: a FALSE-ACK with observed 'none' after a phone-side clear is a latch-desync signature — re-fire once, verify observed, never trust the ack either time. Backup `mode-reconcile-backstop.sh.bak-20261123-override-fix`; the fixed backstop dry-runs "phone mode in sync" grounded in a fresh observed sample. **FOURTH FAILURE — platform-first Night + post-adoption clear + stale location feed (2026-11-24, his 02:02 report "Mode sync had failed AGAIN"):** (1) at 02:01 the SmartThings platform flipped to Night (phone's own ST notification, 02:01:01) with NO mode-sync run at all — desired stayed home and the phone stayed Home (01:41 dump), so a platform/HA-side Night transition that bypasses mode-sync.sh propagates nowhere; the backstop cannot adopt what its ack/observed stores do not yet show. (2) The phone's own Sleep engaged on-phone later (DA sample 03:55 raw=Sleep) and the backstop adopted it at 04:11 (mode-sync night, adoption guard pass, phone skip-fired as already-Sleep, all legs verified) — but by 04:41 a fresh poke read raw_mode=None again: Sleep had cleared phone-side a second time, behind a desired/ack state that read night/in_sync, and no lane had noticed yet. (3) The repair run was first night-guard REFUSED (exit 3) because evidence 4 (algorithmic) reads `~/workspace/location/hidden_files/location-state.json`, which had been frozen since 2026-11-21 — a stale location feed silently disarms the guard even with the user verifiably home inside the intended sleep window. Repair that night: refreshed location-state from a live `location.get` (home, 14.8 m, 04:42, single-fix pattern), guard passed algorithmic, one night fire engaged Sleep (latch was off), verified via DA observed, and independent pokes at 04:44:47 and 04:46:09 both read raw_mode=Sleep, held; alarms verified (Wake 06:30, Vyvanse 06:30 Tue). Rules: a platform mode change with no matching mode-sync.log entry is a propagation gap, not a phone-leg failure — say which leg never ran; an adoption skip-fire convergence is not a hold guarantee, so a post-adoption phone-side clear still needs a fresh observed check before anyone claims sync; and when the night guard refuses on algorithmic evidence, check the location feed's age before concluding there is no sleep evidence.
+- **Clean-slate reset for drifted Switch latches (Jonathan's procedure, proven 2026-11-13 02:39–02:43 EST):** when a Switch routine is latched in drift (desired fires do nothing, or the app verdict reads drift), reset before syncing: fire each house-mode switch trigger once and read a status_full dump after each — a latched switch toggles OFF (running count drops by one, Current mode unchanged); a switch that was off toggles ON and engages its mode (fire it once more to clear, or proceed if it's the target). When no Switch Home/Switch Sleep/Switch Away latch remains on, fire the target normally. His words: "make sure no other switches are on and then switch home mode."
+- **Routines-conflict check wraps EVERY mode sync, before AND after (his order, 2026-10-15) — MODE-CONFLICT LEG SUPERSEDED 2026-10-28:** since his matched-mode fix (see Mode mechanics addendum), Samsung Modes clear each other, so a previous *Mode* (Sleep/Home/Morning/Theater etc.) is NOT a conflict to toggle off before a sync and must never be toggle-cleared first — fire the target Mode and it displaces. The census remains an informational before/after read for non-Mode routine latches (e.g. power-saving switches, which do NOT clear each other). The historical procedure in the rest of this bullet applied to the pre-fix stacking era. Ground truth (his statement, same day): every active Bixby routine always has a running notification, so the notification tray is the census of what is actually running on the phone. Procedure for any agent-run mode sync: (1) BEFORE firing, read the tray via the device bridge (`notifications.get`) and take the Modes and Routines census — the `#routine` running summary, or fire `?do=status_full` and parse dump field 2 (Currently running routine) when a fresher or fuller read is needed. (2) A routine CONFLICTS when its active state contradicts the sync target: a different house-mode routine still latched (Sleep/Wake-up time/Home/Away), or a context routine whose held settings fight the target (Theater overlay, Work, Driving, Exercise, a meeting/DND routine outside its context). A running routine holding a setting also blocks later overrides until stopped (the Home routine's volume hold is the standing example). (3) Turn each conflicting routine OFF before the sync fires — mode routines exit by their own switch semantics (re-fire the applied mode's own step), never by stacking the new mode over them. (4) AFTER the sync verifies, re-read the census and confirm the target mode's routine is the running one and no conflicting routine remains or has re-latched. (5) Census limit: Samsung's summary names the first routines plus "and N others" — when the unnamed tail could hide a conflict, say so rather than reporting a clean pass; an unreadable census is a failed check, not a pass. The `#routine` census notification itself is never dismissed (it is the standing census surface); a status dump notification is dismissed after parsing, per the cleanup rule. First live test 2026-10-15 07:05 EDT: status_full dump landed ~1s after the fire; running = "Wake-up time, Home, and 5 others", Current mode field = None, no named conflict against the just-synced Morning state. Bash-only callers of mode-sync.sh (presence-watch legs) cannot read the tray; the script-level equivalent is WIRED (2026-10-15, Smart Home lane core + main finishing pass, live-tested 07:17 EDT): mode-sync.sh §0.5 reads the `#routine` census from the phone-notify ingress with a TIERED read — (A) the newest ingress census aged ≤600s is used as-is (the routines app re-pushes on its own ~3-8 min cadence; measured idle-phone latency for a fire→push runs to minutes, so a fire-only read missed live at 07:14), (B) else one status_full fire + wait (capped 90s) for a post-fire push, (C) else the newest census marked STALE: logging and safe-direction decisions only — never toggles or blocks on stale data (a toggle fired at a routine that already stopped turns it ON). No census anywhere = genuinely blind = exit 4 fail-closed before any desired write/fire. PRE actions on a fresh census follow his control taxonomy (his correction, 2026-10-15 07:13): StephAI can only control "Switch to" routines (toggles) and "Turn on" routines (buttons); every other running routine is an AUTOMATIC counterpart to those manual controls and is never touched. Toggle-off levers: re-fire the latched routine's own trigger. That covers the Sleep/Home/Theater switches AND any routine latched "until you stop it", whatever its class — live-verified 2026-10-15: re-running ?do=power&m=max ("Turn on Power saving maximum") cleared the Maximum power-saving latch held since Oct 14 20:31 (running count 5 → 4, his on-phone confirmation). The latch state decides, not the Switch/Turn-on label. Wake-up time is a momentary BUTTON with no latch — it is waited out (20s + fresh re-census), never toggled. Away/Work/Driving/Exercise mode conflicts block or warn, never a toggle attempt. SKIP-FIRE (his correction, 2026-10-15 07:10: "If a routine is running, you don't need to turn its switch on, for example Home and Switch Home mode"): when the census names the target's own routine already latched (Home for home, Sleep for night), mode-sync.sh does NOT re-fire that switch (a re-fire would toggle it OFF) — the phone leg reports verified-by-census; morning (a Turn on button) and away keep the normal fire. POST (§5.5, forced fresh): a fresh post census naming a conflict sets FAIL=1; a stale or unreadable post census is informational when the phone leg verified by ack (the ack read-back is the pass criterion, the census is the guard) and fails the run only when neither surface confirms the sync. The ack-based toggle-off in the phone leg is likewise census-gated: it fires only for a latch the live census shows running, never on a stale acked actual alone. **CORRECTION (his order, 2026-10-15 07:21, with his shade screenshot as evidence): the Device Status / `#routine` SUMMARY is not the census and cannot clear anything.** The census is the individual running notifications themselves — one "X running" card per active mode/routine in the shade. The summary names only the first routines and hides the rest in "and N others", and those tails hide real latches: his 07:20 screenshot showed Switch Away mode latched since Oct 14 ("until you stop it"), Turn on Power saving maximum latched since Oct 14 8:31 PM, and Switch Home mode latched at 06:46 (by main's pre-census stale-ack toggle-off fire) — none of them named in the summary the script censused. Verified surface limits (2026-10-15 07:20-07:22): the individual running cards appear NEITHER in the device-bridge tray pull (which returns the summary/dump only) NOR in the Worker ingress (500 items scanned; only `#routine` summaries from the routines package) — today they are readable only from the shade itself. Consequences: (1) the script's summary census remains a partial signal for the NAMED routines it gates on; a non-zero tail is UNVERIFIED, never a clean pass, and a tail can hide a latched switch (an away sync firing while Switch Away mode hides latched in the tail would toggle it OFF). (2) Agent-run checks read the running cards from the shade when the stakes warrant (his screenshot is the ground-truth method); do not present the summary as a completed census to him. (3) Root cause found (Smart Home lane scoping, 2026-10-15): Notify Push forwards everything verbatim; the Worker drops the cards — DEFAULT_THROTTLE_POLICY in worker.js carries a blanket drop for package com.samsung.android.app.routines, and the 2026-10-09 merge rule (KV config can only ADD drops) means un-dropping needs a Worker code change + redeploy (main-owned), not a config tune. Scoped fix set: (1) Worker narrows the routines drop (package → throttle_ms ~60s, existing 10-min package|title|text dedupe bounds volume; final rule form set at implementation from live card title/text shapes); (2) Notify Push v2 adds a Notification-cleared leg for the routines package with an EVENT:CLEARED marker so stops become events too (posts alone never show a stop); (3) a standing routines-census state file folds ingress events (post → latch with first-seen, cleared → remove), cross-checked against each status_full summary count (mismatch = census partial), and mode-sync §0.5 prefers the fresh state file over the tiered summary read. Rides the TeamViewer import session + the Worker redeploy; nothing needs Jonathan.
+
+## Activate/deactivate pairs — STANDING RULE (Jonathan's order, 2026-10-29)
+
+**Every routine StephAI controls ALWAYS has an automation that activates it AND an automation that deactivates it.** No one-way controls: an automation that turns a routine on must have its deactivation counterpart wired in the same handling that creates it, and a routine with no pair does not get fired. Audit run 2026-10-29 03:24 EDT against the universal macro's full branch map; pairs as verified then:
+
+**2026-12-01 transport note:** the pairs below now execute through Device Assistance `routine_fire <key>` (and the native `sound_set` / `dnd_on` / `dnd_off` templates), NOT the MacroDroid branches named in the table's first column — those branch names are the historical mapping. Owners are unchanged. One pair changed substance: power saving is no longer fired as a routine at all — battery-guardian.py sets it directly via `settings_put global low_power` (see the registry table above); the table's power row is the pre-2026-11-29 protocol, kept for the record. The canonical per-key owner/trigger/verification map is the "Bixby Routines full registry" section above.
+
+| Routine (universal macro branch) | Activate automation | Deactivate automation |
+|---|---|---|
+| Switch Sleep mode (`mode&m=night`), Switch Home mode (`home`), Switch Away mode (`away`) | `mode-sync.sh <mode>` — presence-watch, sleep cascade, tell-muse, morning chain | `mode-sync.sh` to the next mode — matched Modes clear each other (2026-10-28 fix), so a transition IS the deactivation; Mode Poll + mode-reconcile-backstop keep desired/actual converged |
+| Turn on Wake-up time (`mode&m=morning`) | `mode-sync.sh morning` | Momentary button — fires once and ends; superseded by the next mode. Nothing to deactivate |
+| Switch Theater mode (`mode&m=theater`) | `movie_bundle.py` apply (screening automation) + `routine-control.sh on theater` on-demand | **`movie_bundle.py --restore` (fixed 2026-10-29 — restore previously never touched Theater)** + `routine-control.sh off theater`. Toggle semantics, gated on the restore point's `theater_on` + shared believed state in `hidden_files/routine-control-state.json` — never a blind re-fire |
+| Switch Driving / Exercise / Work / Relax mode (`mode&m=driving\|exercise\|work\|relax`) | `routine-control.sh on <target>` (check-first; unknown state fails closed) | `routine-control.sh off <target>` (same switch fire toggles the latch off, check-first) |
+| Power saving standard / maximum (`power&m=standard\|max`, both SWITCHES since 2026-10-28) | `battery-guardian.py` — **standard only since 2026-11-22: max is manual-only, never automatic (his order, too restrictive); the guardian caps at standard and steps a believed-max phone down** | `battery-guardian.py` `transition_power()` toggle-off protocol (fires the believed switch off; charging → want=off). **There is NO `m=off` branch** — the 'Turn off Power saving' routine was deleted 2026-10-28 and the dead branch was dropped from the macro build 2026-10-29; never fire `m=off` |
+| DND (`dnd&m=on\|off`) | `routine-control.sh on dnd` (native SetPriorityMode) | `routine-control.sh off dnd` — a true native pair, not a toggle |
+| Sound states (`sound&m=sound\|vibrate\|mute`) | `routine-control.sh on <state>` | Absolute states, not latches: setting one deactivates the others; `routine-control.sh off mute\|vibrate` returns the ringer to sound |
+| Meeting (`do=meeting`) | `routine-control.sh on meeting` | `routine-control.sh off meeting` (toggle, check-first; the routine owns DND while running) |
+| Turn on Commute to Home / Work (`commute&m=home\|work`), Turn on Before bed (`mode&m=before_bed`) | `routine-control.sh on commute-home\|commute-work\|before-bed` | Momentary buttons — they end on their own; `off` reports n/a |
+| Wake on LAN (`do=wol`) | **Manual only — never automated (his order 2026-10-02)** | n/a |
+| Game mode (`mode&m=game`) | **NOT controllable** — no 'Switch Game mode' routine exists on the phone; the branch is an empty placeholder. Needs Jonathan to create that one routine on-phone; the pair wires through routine-control the day it exists | — |
+| speak / status / status_full | Momentary actions / reads — no state, no pair needed | n/a |
+
+`routine-control.sh` (bin/, built 2026-10-29) is the paired control surface for everything without a dedicated layer. It refuses house modes (mode-sync is the one writer) and power (battery-guardian owns it), tracks believed state per switch, refuses a fire that would toggle the wrong way, and fails closed on unknown state until an agent verifies via status_full census and re-runs with `--force`.
+
+## Safety bounds (standing)
+
+- Samsung Modes on the phone are effectively exclusive in effect: a mode change is one activation, never fire two mode paths together.
+- Webhook URLs are secrets (see Channel 1). Keywords are not secrets — they are absolute set-operations, benign and phone-local (command-injection boundary).
+- Keep the `#` prefix on every keyword so ordinary notification text never collides.
+- One-writer rule: mode-sync.sh is the sole writer of house modes; the speak webhook's writers are the speak skill's recorded consumers; keyword fires follow the registry below — add a row before any automation fires a trigger it doesn't already own.
+- Return-path rule (panel #sprint-20261002-device-status-integration; corrected by Jonathan 2026-10-02): a routine that RETURNS data uses either labeled fields in its notification text or a saved positional mapping he confirms (as with #device-status) — without one of those, treat the payload as informational-only, never drive a consequential decision off values a routine edit could silently reorder.
+- StephAI never creates, edits, or deletes his Bixby routines or MacroDroid macros on the device. That side is his; she ships files and instructions.
 
 
+## Authorized firers (registry — add a row before any automation fires a trigger)
+
+**2026-12-01 transport note:** the Triggers column below records the retired MacroDroid webhook syntax for provenance. The live trigger for every routine row is `phone-bridge-cmd.sh enqueue routine_fire <key>` singly (or the named native template), fired by the same owner automation, under the firing discipline in the "Bixby Routines full registry" section above. Never fire the webhook forms again.
+
+| Automation | Triggers | Reason |
+|---|---|---|
+| mode-sync.sh (called by tell-muse-fire.sh, presence-watch) | universal `muse` webhook `?do=mode&m=<mode>` | The single mode entry point (his order 2026-10-08). Rewired to the universal macro 2026-10-14. |
+| Movie/screening automation (movie_bundle.py) | universal `muse` webhook `?do=mode&m=theater` | Phone Theater overlay during screenings; replaces the retired #movie-theater-mode keyword. Rewired 2026-10-14. Apply = activate; --restore = deactivate (pair completed 2026-10-29). |
+| routine-control.sh (main agent, on-demand) | universal `muse` webhook `?do=mode&m=theater\|driving\|exercise\|work\|relax`, `?do=meeting`, `?do=dnd&m=on\|off`, `?do=sound&m=*`, `?do=commute&m=*`, `?do=mode&m=before_bed` | The paired activate/deactivate surface for every MacroDroid-controlled routine without a dedicated layer (standing rule 2026-10-29, see the Activate/deactivate pairs section). Check-first, believed-state tracked; never house modes (mode-sync) or power (battery-guardian). |
+| StephAI on-demand + speak consumers (wea-watch, bedtime nudges, morning-briefing fallback) | universal `muse` webhook `?do=speak` (POST text) | Spoken announcements via the Spoken announcements section below. Emergency/urgency rules live there. Rewired 2026-10-14. **Route superseded 2026-11-11 (deprecated 2026-11-08) for Muse-initiated spoken contact in favor of Device Assistance `voice_mode` (see the section banner); existing consumers are a migration list, not a pattern for new work.** |
+| calendar-event-stream §9 | ~~#meeting~~ RETIRED 2026-10-14 with all Bixby keywords (meeting context now: universal macro `?do=meeting` branch if ever needed; §9 body migration is main-lane follow-up) | — |
+| StephAI on-demand (main agent or device-capable worker) | universal `muse` webhook `?do=status` | Status query (see Device status reads). Event-triggered ONLY, never scheduled: sound-mode check before critical DAYTIME events, pre-travel low-battery warn (<25% + 1h+ travel, deduped). Never in quiet hours (10 PM–7 AM); fail-open; delta-only logging; 30-min cache. (Replaced the #device-status keyword fire 2026-10-14.) |
+| Device status reads (this skill, absorbed device-status) | universal `muse` webhook `?do=status` | Webhook status read (the mute-first Bixby workflow is RETIRED 2026-10-14). |
+| braava-nightly-mop | universal `muse` webhook `?do=status_full` + shade grab (RE-POINT: replaces its retired #device-status fire) | Sleep detection: fire status_full, parse the dump's field 1 (Current mode) from the Modes and Routines notification via the device bridge — the same ground truth as before, new door (verified 2026-10-14). Main lane owns the body change. Scoped quiet-hours exception stands. |
+| — | ALL Bixby keywords (#sound, #mute, #device-status, #meeting, lights/TV, #power-saving-*, #dnd-*, #wake-on-lan, context keywords, mode keywords, `hey`) | RETIRED 2026-10-14, completely. Never fire any of them; every function lives in Channel 1 (universal macro branches) or the platforms now. |
+
+
+## Device status reads (the `device-status` skill — absorbed 2026-10-10)
+
+### Three channels (2026-10-08)
+- **On-demand request/response (primary, and now the ONLY responder).** StephAI fires the universal macro's `?do=status` webhook; the MacroDroid status branch POSTs the 5 fields — battery, charging, wifi_ssid, ringer_mode, screen_on — through the `phone-status` ingress in seconds. StephAI accepts only a response with `received_at` NEWER than the request; no POST within 180s = unknown, never stale data. Full procedure below. The `phone-status-drain` hook (120s poll) keeps the latest record in `~/hooks/state/phone-status-latest.json` either way. **The status fields carry NO Current mode** — since the Bixby keyword retirement (2026-10-14), phone mode truth is the Worker mode-state record only.
+- **MacroDroid event push (alerts only).** Low-battery events (< 20%) stay push-based: the macro fires on its own when the battery crosses the threshold, independent of any request. This is the only unsolicited push — no periodic timer.
+- **Deep reads / Current mode (webhook status_full).** Fire the universal macro's `?do=status_full` branch: its routine step runs his "Device status full" routine, which posts the full 19-field dump as a "Device Status" notification from Modes and Routines (`com.samsung.android.app.routines`). Grab it ~5–10s after the fire via `device.invoke` → `notifications.get`, parse positionally per the 19-field mapping in Channel 3 (field 1 = Current mode), then dismiss that notification by key in the same turn. Verified live 2026-10-14 09:22 EDT. (The dump does NOT arrive through the phone-notify ingress — the shade grab is the read path. The keyword-fired version and the mute-first workflow are retired/historical.)
+- **adb deep reads (EMERGENCY DIAGNOSTICS ONLY — the adb-tailscale channel was retired 2026-10-10, wave 4; full text archived at `~/workspace/custom-skills/local-_archive/adb-tailscale-SKILL.md.full-20261010`).** The helper scripts in `~/workspace/bin/adb-*.sh` remain on disk for break-glass diagnostics (`dumpsys`, `logcat`, file pulls) when every live channel — MacroDroid push, Bixby keywords, TeamViewer — is down. Not a routine read path: the tunnel ran ~90% connection failures, which is why the channel was deprecated. Same operating rules below apply.
+
+### Purpose
+On-demand reads of the S24+'s live state via the universal macro's webhook status branch (below). The Bixby keyword path is retired (2026-10-14); there is no second responder anymore.
+
+### On-demand request/response (primary, 2026-10-08; webhook-only since 2026-10-14)
+
+One fire, one responder: StephAI GETs the universal `?do=status` webhook and the macro POSTs the 5-field status within seconds.
+
+1. **Check cache.** Read `~/hooks/state/phone-status-latest.json`. If `received_at` is within 30 min, use it — no request.
+2. **Fire the webhook.** GET the universal macro's `?do=status` URL (the `muse` URL from macrodroid-webhooks.json). Record the request timestamp (epoch) before firing. The fire leaves no notification and no tray residue — no cleanup step.
+3. **Wait for the MacroDroid POST.** Run `~/workspace/bin/request-device-status.sh --since <request_epoch> --timeout 180`. It polls the `phone-status` KV queue until an item with `received_at` NEWER than the request arrives, stores it as latest (verify-then-mark), and prints the fields as JSON.
+4. **Log.** One line in the daily log per poll: what gated it plus the decision-relevant deltas. Never the full dump.
+
+**Timeout is honest.** No POST in 180s = "unknown" — never report the cached values as current. Fail-open, never blocks the consumer.
+
+### Mute-first Bixby workflow — RETIRED 2026-10-14 (historical; the keywords are dead, never run this)
+
+Legacy steps (mute → poll → parse → restore → dismiss → log), kept only for when the MacroDroid request/response loop is down:
+
+1. **Mute.** `device.invoke` → `reminder.set` on the S24+ (`reminders_json: [{"hour": H, "minutes": M, "message": "#mute"}]`), 1–2 min out. Wait ~90s past fire time.
+2. **Poll.** Same call with message `#device-status` (lite) or `#device-status-full` (full 19-field dump), 1–2 min out. Wait ~90s past fire time. Prefer lite for automated polls; full only when the dump is needed.
+3. **Read.** `device.invoke` → `notifications.get`; take the newest "Device Status" notification from `com.samsung.android.app.routines`. Split the body on `|` (older routine versions used zero-width spaces). Parse positionally: lite format per the lite mapping below, full dump per the field mapping table in `~/workspace/custom-skills/local-phone-automations/SKILL.md` ("#device-status field mapping"). If the field count is wrong or values obviously mismatch the mapping, treat the read as informational-only and ask Jonathan to confirm the routine changed. Never guess a remap.
+
+#### Lite field mapping (#device-status — 6 fields, verified 2026-10-02 6:18 PM EDT)
+| # | Field | Example |
+|---|---|---|
+| 1 | Current mode | None |
+| 2 | Date and time | October 2 at 6:18 PM |
+| 3 | Charging status | Wired charging |
+| 4 | Battery level | 100% |
+| 5 | Power saving status | Off |
+| 6 | Sound mode status | Sound |
+4. **Restore.** Restore SOUND only: if this poll fired #mute, fire `#sound` to return the phone to its pre-poll sound state (his instruction: mute, then back with #sound) — skip the fire if the dump shows the phone was already silent/vibrate before the poll; restore what was there, never upgrade silent → sound. Reminder ~1 min out; confirm creation from the invoke result. **Do NOT re-fire mode keywords** (adjudicated 2026-10-10, wave 4 — supersedes the pre-merge device-status text): the poll reads the mode, it never changes it; mode keywords are one-writer (calendar-event-stream §9) and check-first, so re-firing the just-read current mode is a duplicate fire by definition. The table below is a read-only reference for what field #1's values mean, not a fire list.
+5. **Dismiss.** After the restore fire lands, `notifications.get` and dismiss every Bixby-channel notification by key (`notifications.action`, action `dismiss`): the fired reminder notifications and all `com.samsung.android.app.routines` response notifications ("Muted", "Device Status", etc.). His standing order 2026-10-02: every keyword fire ends with a clean tray. Never `dismiss_all` — target keys only.
+6. **Log.** One line in the daily log per poll: what gated it plus the decision-relevant deltas. Never the full dump.
+
+### Mode value reference (field #1 — read-only; mode keywords retired 2026-11-22 at Jonathan's order: nobody fires them anymore, phone modes are detection-owned via Samsung Modes + mode-sync; this table only decodes what the phone reports)
+| Bixby mode value | Keyword (§9's) |
+|---|---|
+| Sleep | #sleep-mode |
+| Work | #work-mode |
+| Relax | #relax-mode |
+| Driving | #driving-mode |
+| Exercise / Workout | #exercise-mode |
+| Movie theater / Cinema | #movie-theater-mode |
+| None | #sound |
+
+Exact Bixby mode strings to be confirmed on the first live non-None observation; update this table then.
+
+### Output contract
+Return the parsed fields the caller asked for (or the full 19-field map) plus the notification's timestamp. Never invent a field value.
+
+### Operating Rules
+- On-demand request/response is the primary path (2026-10-08; webhook-only since the 2026-10-14 keyword retirement). 30-minute cache: never fire a status read within 30 minutes of a fresh status. Event-triggered only, never scheduled (panel #sprint-20261002-device-status-integration). Authorized consumers: sound-mode check before critical daytime events, pre-travel low-battery warn (under 25% with 1h+ travel, deduped). The morning wake check (§9b) and braava sleep verification previously gated on the Bixby dump's Current mode — that signal no longer exists; both re-point to Worker mode-state / Health Connect sleep (main-lane follow-up, flagged 2026-10-14).
+- Timeout is honest: no response within 180s of the request = "unknown". Never present cached values as current. Fail-open: a missing or failed read never blocks the consumer.
+- Never in quiet hours (10 PM–7 AM).
+- Every poll must gate a concrete decision. No curiosity polling.
+- Never auto-correct from a read (state, not causality). Never second-guess his on-phone routines.
+- Never fire #away/#home/#wakeup/#before-bed/#before-away/#commute-home/#commute-work. Never automate #wake-on-lan.
+- The fire reminder itself is a high-priority notification with sound: a poll is an interrupt, not a silent read. Keep polls rare.
+- Routine-posted notifications are readable: anything his Bixby routines post (app `com.samsung.android.app.routines`, e.g. "Device Status", "Muted") shows up in `notifications.get`. Useful for confirming a routine's side effects (the "Muted" notification on 2026-10-02 proved his tweak was muting the phone). His routines don't post persistent ongoing-status notifications, so live routine state still comes from field #2 of the status dump.
+- 2026-10-02: #mute verified working 7:48 PM (his confirmation after the 7:42 PM fire). Earlier 6:15/6:24/7:22 PM failures were the wrong keyword (#mute-phone was correct 7:37–7:39 PM, then he changed it back to #mute). #sound verified working ~8:00 PM (his confirmation; landed ~4 min after the 7:56 PM fire — the 7:53/7:59 PM reads showing Mute were early, not failures).
+- Bixby channel is immediate when it works (his correction 2026-10-02 8:00 PM — not slow). Failures are misses, not delays: occasional fires never trigger (7:50 PM #sound never detected; 7:56 PM detected immediately). Sound keywords (#mute/#sound) are unstable but functional — they work, but a fire occasionally misses. On no-effect, retry once rather than waiting it out; only conclude the routine is broken after a retry also misses. Leading-space (" #mute") and "command #mute" variants: parked 2026-10-02 8:14 PM, unstable but functional per his note.
+
+## Mode mechanics addendum (encoded 2026-10-18 at the dreaming fan-out — his corrections of 2026-10-17; superseded in part 2026-10-28, see below)
+
+- **Switch-twice rule (his correction, 2026-10-17 08:56) — SUPERSEDED for matched real Modes by the 2026-10-28 fix below:** ending a Switch-class mode means firing THAT mode's own trigger. If Muse did not start the mode (e.g. the schedule started Sleep mode), fire the trigger TWICE — on, then off — like resetting a light switch. ~~Firing a different mode (Home, Morning) does not clear it; it flips the wrong switch.~~ That last claim was true only while the Home/Morning Switch routines ran settings without activating a real matching Samsung Mode — they stacked on Sleep instead of displacing it. It no longer holds for Home/Morning (below). The own-trigger toggle still applies to ending a Switch *routine latch* with nothing replacing it.
+- **MODES CLEAR EACH OTHER + MATCH MODES ACROSS ALL PLATFORMS (his fix, 2026-10-28 11:58 EDT — "This is how I fixed it, learn from this... turns out we had to match the modes across all platforms" / "Modes clear each other"):** Samsung Modes are mutually exclusive — turning ON one Mode automatically clears the previously active Mode. The fix that makes displacement actually work: every house-mode Switch routine must END with a **"Turn on mode" step for the SAME mode it represents**, matching the SmartThings / Google Home location mode of the same name. Evidence (his screenshots, 2026-10-28): the Modes list now shows **Home** as a real Mode (ON, "Until Switch Home mode routine stops"), and the **Switch Home mode** routine's Then list ends with **Turn on mode: Home** (after Keep unlocked / Battery protection Basic / Vibrate / lock-screen shortcuts / charging-conditional AOD / Eye comfort Adaptive / Grayscale Off / Wi-Fi On / Control SmartThings Switch on / Raise wrist to wake On). He applied the same fix to **Morning** mode. **Live verification 2026-10-28:** pre-check status_full 11:56 read Current mode=Sleep; ONE direct fire `?do=mode&m=home` cleared Sleep — Worker ack actual=home / in_sync=true at 11:57:06 (first fresh ack since Oct 19) and status_full at 11:57:24 read Current mode=Home. Contrast the same morning 09:16–09:17: firing Sleep's own switch twice did NOT clear Sleep. **Rules now:** (1) mode-to-mode transitions for matched Modes (Home, Morning — and Sleep/Night, which was already a real Mode) fire the TARGET mode directly; no toggle-off-first, no switch-twice, no census-clearing of the previous mode. (2) Check-first + skip-fire still stand: never re-fire a mode that is already the current mode (a Switch routine re-fire can still toggle its routine latch off). (3) A Switch routine that lacks the matching "Turn on mode" step is BROKEN by definition — it will stack, not displace; when a mode fails to clear another, check for that step first before inventing toggle theories.
+- **MODE-DRIFT RECONCILIATION IS MUSE'S JOB (his delegation, 2026-10-28 18:53 — "Up to you, you run all automations"):** when his manual Modes/Routines edits leave the phone's Current mode drifted (e.g. **None** while he is home and the ST/GH location mode is Home), restore the correct mode via `mode-sync.sh <mode> <source>` without asking — check-first (status_full), fire, verify by read-back dump. First application 2026-10-28: Mode sat at None ~50 min after his power-routine edits; `mode-sync.sh home manual-restore-20261028` verified on the phone leg and the 18:55 status_full read-back showed Current mode = Home.
+- **PHONE MODES CAN WRITE BACK — ECHO/LOOP RULE (learned 2026-10-30; Jonathan diagnosed it — "switch home mode was also calling smartthings to change to home" — and fixed it phone-side):** a Samsung Mode's action bundle can include Control SmartThings steps that change SmartThings state, including the location mode — a mode is a potential WRITER, not a pure endpoint. A platform flip produced by a phone mode's own embedded action is an ECHO of that mode change, never an independent change to adopt back to the phone; adopting echoes created the 2026-10-29/30 endless loop (Sleep started and ended within a minute, later fires countermanded, goodnight stranded). If phone/platform modes oscillate: stop the adoption lanes FIRST, inspect each Mode's action bundle for ST write-back (Modes & Routines → Mode → its actions), remove it so modes stay pure endpoints, then test once. Corollary to the 2026-10-28 matched-mode rule: direct target-fire displacement holds only for healthy bundles — while a bundle is broken, his manual sequence (switch the CURRENT mode OFF first, then switch the target ON) is the reliable transition. Evidence standards: a webhook HTTP 200 proves MacroDroid's cloud accepted the trigger, NOT that the phone executed it — execution evidence is a FRESH ack (check `reported_at`) or his screen; a stale-ack `in_sync=true` reads as UNKNOWN, and a mode change is verified only when it HOLDS across watcher poll cycles, not when it converges for a moment at fire time.
+- **POWER ROUTINES REBUILT BY JONATHAN (2026-10-28 evening, his report + confirmation):** he **DELETED the "Turn off Power saving" routine** and **converted "Turn on Power saving standard" and "Turn on Power saving maximum" from buttons to on/off SWITCHES**. Consequences: (1) the universal macro's `?do=power&m=off` branch now points at a deleted routine and is **DEAD — never fire it** (the webhook still returns OK; nothing happens on the phone). (2) Power saving OFF is a *state*, not a routine: it means neither power switch is on. (3) The battery guardian's `transition_power()` implements the switch model: toggle the believed switch off (standard/max only), settle 5s, toggle the target switch on; a fire failure aborts with believed unchanged so switches never stack. (4) Guardian `mode_believed="off"` reads as "no power switch on" — verified consistent 2026-10-28 18:25 (status_full: Power saving Off, believed=off, no power switch running in the named census slots).
+- **POWER-SAVING ESCALATION LADDER — STANDARD FIRST, THEN MAXIMUM (his correction, 2026-11-01 — "You seem to always go to the maximum power saving instead of standard first and then maximum"):** escalation moves at most ONE step per transition — off → standard → maximum — never off → maximum in one jump, in the battery guardian AND in any manual power fire. Root cause found in `battery-guardian.py`: the picker chose the lightest mode whose next-charge projection cleared the 15% reserve, and whenever standard's projection also missed (long gap to the next charge + ~12%/hr off-drain) it fell through straight to maximum — the log through 2026-11-01 shows 26 maximum fires vs 8 standard, including off→max at 32% on 2026-11-01 15:53 EST, the fire that prompted his comment. Fix the same day: a ladder cap in the guardian's decide block (backup `battery-guardian.py.bak-20261101-ladder`; py_compile + dry-run verified); the level≤20 hysteresis bypass still lets a critical phone take the second step on the next tick, and the wake-a-human line still fires off the maximum projection, so the ladder costs no safety. Side benefit: standard will finally accrue measured drain samples (its rate was still the 5.94 seed because it almost never stayed on).
+- **AWAY IS NOT A MODE — ITS LATCH NEVER SELF-CLEARS; mode-sync §2.5 NOW CLEARS IT (fix 2026-11-02, his order — "Conflicting routines running, fix and make sure it never happens again"):** the 2026-10-28 "Modes clear each other" rule applies ONLY among real Samsung Modes (Home/Morning/Sleep/Theater…). **Switch Away mode flips no Samsung Mode** (mode-sync §2 header has said so all along) — it is a pure routine latch ("Until you stop it"), so firing Home/Night/Morning never clears it. Recurrence record: latched Oct 14 (cleared manually Oct 15), Nov 1 (cleared manually at his catch), and Nov 1 19:40 EST by presence-watch-leg2's away sync — the Nov 2 03:50 EST leg4 night sync then logged "phone current mode is away; firing night directly — no toggle-off fire" and Away co-ran with the location-triggered **At Home** routine all day (his screenshot 2026-11-02 17:26: At Home running 4:11 PM + Switch Away running 11/1/26; fresh dump 17:30 field1=None, field2="At Home, Switch Away mode, or 1 other"). **Fix in `mode-sync.sh` §2.5 (backup `mode-sync.sh.bak-20261102-away-latch`):** believed-state toggle-clear — `hidden_files/away-latch-state.json` records the latch (updated on every verified away fire and every clear; seeded off from the 2026-11-02 17:31 dump, field2 "At Home or Device status full", no tail, after one away toggle fire). A non-away sync with the latch believed on (latch file on, OR a fresh ≤1800s ack reading actual=away — the Mode Poll's own away applications land on the second signal) re-fires `?do=mode&m=away` ONCE before the target fire to toggle the latch off, then forces the target fire (no skip-fire may consume the run; the clear's ack superseded the pre-read). Symmetrically, an away sync onto an already-latched switch now skip-fires (belief + fresh ack) instead of toggling it off — the 2026-10-15 landmine closed from both directions. Never a blind toggle: no believed-on signal, no fire; a phone-side manual toggle by Jonathan is the known desync edge — re-seed the latch file from a status_full dump. Live verification 2026-11-02: manual clear + `mode-sync.sh home` verified on all legs (Worker seq139 home, ST Home, HA home, dump field1=Home, field2 named At Home only); a second patched home run correctly skip-fired with NO away toggle (believed off). The clear path's first natural away→non-away transition is the remaining proof — it must log `AWAY-LATCH CLEAR` in mode-sync.log; Tending checks for it after the next away sync.
+- **Reporting-leg failure mode (verified 2026-10-17/18):** the phone can stop REPORTING its mode while the fire path still works — mode-state actual goes stale (last ack 2026-10-16 03:06 EDT), the #routine census goes absent, and mode-sync fails closed by design (exit 4, CENSUS UNREADABLE). Do not diagnose this as a site/endpoint outage (that misdiagnosis happened 2026-10-17 08:52 and was refuted on re-read). Interim levers: direct universal-macro fires (confirmed landed on his end) and the ST Run <Mode> switches for the house side. Repair path: the queued TeamViewer session (Mode Poll v2 + Notify Push v2 imports + census repair; needs-you 58ba5ca4). **Update 2026-10-28:** the ack leg landed fresh again on the 11:57 Home fire (above); the census ingress is still empty, so mode-sync's census is informational only now (see the 2026-10-28 mode-sync update) — the ack / status_full dump is the verification surface.
 ## v1.41 multi-device + Muse-led setup (2026-12-03)
 
 This section supersedes any earlier text implying one shared phone lane or a user-performed secret copy. It is written generically so any Muse install sharing this tool can follow it for its own user.
