@@ -982,6 +982,99 @@ public class ShellAllowlistTest {
     expect("enable_notification_nowbar_test".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.NOWBAR_GATE_KEY),
             "v1.44.0 nowbar gate: key literal");
 
+    // ---- v1.45.0: pill message pure logic + gates ----
+    // TTL clamp: hard floor 1, hard ceiling 240.
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(0) == 1,
+            "v1.45 ttl clamp: 0 -> 1");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(-5) == 1,
+            "v1.45 ttl clamp: negative -> 1");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(1) == 1,
+            "v1.45 ttl clamp: 1 stays");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(30) == 30,
+            "v1.45 ttl clamp: 30 stays");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(240) == 240,
+            "v1.45 ttl clamp: 240 stays");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(241) == 240,
+            "v1.45 ttl clamp: 241 -> 240");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(100000) == 240,
+            "v1.45 ttl clamp: huge -> 240");
+    // TTL parse: absent/unreadable is the 30-minute default; a
+    // readable value runs through the clamp.
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes(null) == 30,
+            "v1.45 ttl parse: null -> default 30");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("") == 30,
+            "v1.45 ttl parse: empty -> default 30");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("45") == 45,
+            "v1.45 ttl parse: 45 stays");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("1") == 1,
+            "v1.45 ttl parse: 1 stays");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("0") == 1,
+            "v1.45 ttl parse: 0 clamps to 1");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("999") == 240,
+            "v1.45 ttl parse: 999 clamps to 240");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("abc") == 30,
+            "v1.45 ttl parse: unreadable -> default 30");
+    // Text clamp: 120-char budget, ellipsis inside it.
+    expect("".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText(null)),
+            "v1.45 text clamp: null -> empty");
+    expect("hi".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText("hi")),
+            "v1.45 text clamp: short unchanged");
+    expect("a".repeat(120).equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText("a".repeat(120))),
+            "v1.45 text clamp: exactly 120 unchanged");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText("a".repeat(121)).length() == 120
+            && com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText("a".repeat(121)).endsWith("..."),
+            "v1.45 text clamp: 121 -> 120 with ellipsis");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText("a".repeat(200)).length() == 120,
+            "v1.45 text clamp: 200 -> 120");
+    // Id separation: the message pill can never clobber (or be
+    // clobbered by) the takeover pill.
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.NOTIF_ID == 7413,
+            "v1.45 ids: takeover pill id 7413");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.MSG_NOTIF_ID == 7414,
+            "v1.45 ids: message pill id 7414");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.MSG_NOTIF_ID
+            != com.jonathancruzate.metamusedeviceassistance.TakeoverUi.NOTIF_ID,
+            "v1.45 ids: message and takeover ids differ");
+    // The gates: pill_post is a native template with a dedicated
+    // free-text validator; the validated pair rides args.
+    expect(ShellAllowlist.isNativeTemplate("pill_post"),
+            "v1.45 gate: pill_post is native");
+    expect(ShellAllowlist.isNativeTemplate("pill_clear"),
+            "v1.45 gate: pill_clear is native");
+    ShellAllowlist.NativeGate pillPost = ShellAllowlist.checkNative("pill_post", List.of("Dinner at 7"));
+    expect(pillPost.allowed && "pill_post".equals(pillPost.op),
+            "v1.45 gate: pill_post text-only allowed");
+    expect("Dinner at 7".equals(pillPost.arg),
+            "v1.45 gate: pill_post text rides arg");
+    expect(pillPost.args != null && pillPost.args.length == 2 && "".equals(pillPost.args[1]),
+            "v1.45 gate: pill_post no ttl slot -> empty ttl");
+    ShellAllowlist.NativeGate pillPostTtl = ShellAllowlist.checkNative("pill_post", Arrays.asList("Dinner at 7", "45"));
+    expect(pillPostTtl.allowed && pillPostTtl.args != null && "45".equals(pillPostTtl.args[1]),
+            "v1.45 gate: pill_post ttl slot rides args");
+    expect(!ShellAllowlist.checkNative("pill_post", List.of()).allowed,
+            "v1.45 gate: pill_post no args refused");
+    expect(!ShellAllowlist.checkNative("pill_post", Arrays.asList("a", "b", "c")).allowed,
+            "v1.45 gate: pill_post 3 args refused");
+    expect(!ShellAllowlist.checkNative("pill_post", Arrays.asList("a", "abc")).allowed,
+            "v1.45 gate: pill_post non-numeric ttl refused");
+    expect(!ShellAllowlist.checkNative("pill_post", Arrays.asList("a", "-5")).allowed,
+            "v1.45 gate: pill_post negative ttl refused");
+    expect(!ShellAllowlist.checkNative("pill_post", Arrays.asList("a", "")).allowed,
+            "v1.45 gate: pill_post empty ttl refused");
+    expect(!ShellAllowlist.checkNative("pill_post", List.of("")).allowed,
+            "v1.45 gate: pill_post empty text refused");
+    expect(!ShellAllowlist.checkNative("pill_post", List.of("say \"hi\"")).allowed,
+            "v1.45 gate: pill_post quote in text refused");
+    expect(!ShellAllowlist.checkNative("pill_post", List.of("tab\there")).allowed,
+            "v1.45 gate: pill_post control char refused");
+    expect(!ShellAllowlist.checkNative("pill_post", List.of("a".repeat(257))).allowed,
+            "v1.45 gate: pill_post over-cap text refused");
+    ShellAllowlist.NativeGate pillClear = ShellAllowlist.checkNative("pill_clear", List.of());
+    expect(pillClear.allowed && "pill_clear".equals(pillClear.op),
+            "v1.45 gate: pill_clear allowed");
+    expect(!ShellAllowlist.checkNative("pill_clear", List.of("x")).allowed,
+            "v1.45 gate: pill_clear arg refused");
+
     System.out.println(fails==0?"ALL_PASS":"FAILURES:"+fails);
   }
 }

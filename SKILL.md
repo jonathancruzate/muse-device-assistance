@@ -3260,3 +3260,59 @@ One-change build on v1.44.0. Full record:
   barred, same as v1.44.0); the APK goes to Jonathan as a chat
   attachment for tap-install. After install, the pill/chip
   tint should read Muse blue during any takeover session.
+
+## v1.45.0: the pill is a message surface (2026-12-04)
+
+Jonathan's grant, 2026-12-04 9:10 AM EST, in the message right
+after the v1.44.1 Muse-blue pill verified on his lock screen:
+"You can use this to send me messages throughout the day
+too". The Live Update / Now Bar pill is now ALSO a
+free-standing message surface, not only a takeover-session
+readout. Full record: `docs/v1.45.0-pill-messages-2026-12-04.md`.
+
+- **The standing grant (usage rule; also recorded in
+  PROACTIVE_PREFERENCES.md, How section; Jonathan's follow-up
+  order 2026-12-04 9:11 AM: "Update our device Assistance
+  skill accordingly"):** the message pill is an approved
+  proactive channel for short, genuinely useful daytime
+  messages from Stef; never in Night mode; one message per
+  matter; pills auto-clear after their moment; it does not
+  replace chat for anything needing a reply.
+- **Templates (native; the HA lane enqueues them like every
+  other command):**
+  - `pill_post <text> [ttl-minutes]` — posts a promoted Live
+    Update titled "Stef" carrying the message. The text is
+    ONE arg (pass the whole message as a single quoted arg);
+    the optional second arg is the TTL in minutes (bare
+    digits). Default TTL 30 min, clamped 1..240. Text clamps
+    to 120 chars (ellipsis inside the budget). A new
+    pill_post replaces the current message and resets the
+    timer. Result: `pill_posted ttl_min=<n> expires_at=<epoch
+    ms>`.
+  - `pill_clear` — cancels the message pill (idempotent).
+    Result: `pill_cleared`.
+- **Independence:** the message pill posts under its OWN
+  notification id (`TakeoverUi.MSG_NOTIF_ID` 7414), distinct
+  from the takeover pill (7413), built by the same
+  construction path with the takeover pill's exact styling
+  (ic_stat_muse, Muse blue ACCENT_MUSE_BLUE,
+  VISIBILITY_PUBLIC, same channel, same promotion path, Now
+  Bar gate read as in v1.44.0). A takeover session starting
+  or ending never clears a message pill; a message pill
+  never disturbs a live takeover pill. Auto-expire runs on
+  the app's UI Handler (the session idle-timeout primitive).
+  State rides the report's `takeover` snapshot as
+  `message_pill` (active, notif_id; while active: text,
+  posted_at, expires_at, ttl_min). Posts/clears log under
+  the `PILL` BridgeLog tag.
+- **Gates:** 485 PASS, 0 FAIL (446 + 39: TTL clamp/parse,
+  text truncation, id separation, the pill gate matrix).
+  **Build:** APK 6,265,816 bytes, SHA-256
+  63c1bdc23b442b0c236e2f382194ab8dd639a321c52794fdf0fdef88d7670be4,
+  family cert, versionCode 64 / versionName 1.45.0.
+- **Install state:** NOT attempted (tunnel down, restart
+  barred, same as v1.44.x); the APK goes to Jonathan as a
+  chat attachment for tap-install. After install: enqueue a
+  short `pill_post` test, check the Now Bar on the lock
+  screen, confirm coexistence with the takeover pill, and
+  let one message expire on its TTL.

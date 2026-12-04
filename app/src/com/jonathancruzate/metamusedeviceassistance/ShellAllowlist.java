@@ -332,6 +332,17 @@ public final class ShellAllowlist {
             // value consumed by CameraRouter, never shell text.
             "camera_status",   // args: none -> module/permission state
             "camera_snap",     // args: [rear|front] (default rear) -> one JPEG via the relay
+            // ---- v1.45 pill messages ----
+            // pill_post posts a free-standing promoted Live
+            // Update carrying one short message from Stef (the
+            // message pill, TakeoverUi MSG_NOTIF_ID — a separate
+            // notification from the takeover session pill),
+            // auto-clearing after its TTL; pill_clear cancels
+            // it. Gated by the dedicated checkPillPost()
+            // validator: the text is a typed value handed to
+            // TakeoverUi, NEVER shell text.
+            "pill_post",       // args: <text> [ttl-minutes] -> TakeoverUi message pill
+            "pill_clear",      // args: none -> cancel the message pill
             "duo_debug_on",        // args: none -> plugin: set Duo debug flag
             "duo_debug_off",       // args: none -> plugin: clear Duo debug flag
             "duo_debug_get",       // args: none -> plugin: effective debug state
@@ -460,6 +471,19 @@ public final class ShellAllowlist {
         // vocabulary + arity rules that matter here.
         if ("camera_status".equals(template) || "camera_snap".equals(template)) {
             return checkCamera(template, args);
+        }
+        // v1.45: pill_post / pill_clear are gated by their OWN
+        // validator, before shared hygiene(), in the house pattern
+        // of the dedicated gates above: the message text is free
+        // text (spaces, punctuation) that hygiene()'s charset bans
+        // for shell args, and it NEVER becomes shell text —
+        // TakeoverUi consumes it as a typed value.
+        if ("pill_post".equals(template)) {
+            return checkPillPost(args);
+        }
+        if ("pill_clear".equals(template)) {
+            if (!args.isEmpty()) return nRefuse("takes no args");
+            return nAllow("pill_clear");
         }
         String bad = hygiene(args);
         if (bad != null) return nRefuse(bad);
@@ -673,6 +697,50 @@ public final class ShellAllowlist {
             return new NativeGate(true, "camera_snap", null, args.get(0));
         }
         return nRefuse("needs [rear|front]");
+    }
+
+    /**
+     * The pill message gate (v1.45): pill_post carries ONE text
+     * arg (the whole message as a single typed value — callers
+     * pass it as one arg) plus an OPTIONAL second arg, the TTL in
+     * minutes as bare digits. Rules, re-implementing the
+     * voice_bridge protections that matter: text 1..256 chars
+     * (the relay's per-arg cap), no control characters, no
+     * quote/backtick/backslash characters; the TTL slot, when
+     * present, is 1..4 ASCII digits (its range is owned by
+     * TakeoverUi.clampTtlMinutes, which clamps to 1..240; the
+     * 30-minute default applies when the slot is absent). The
+     * validated pair rides NativeGate.args as {text, ttlRawOrEmpty}
+     * and the text also rides NativeGate.arg.
+     */
+    private static NativeGate checkPillPost(List<String> args) {
+        if (args.size() < 1 || args.size() > 2) {
+            return nRefuse("needs <text> [ttl-minutes]");
+        }
+        String text = args.get(0);
+        if (text == null || text.isEmpty() || text.length() > 256) {
+            return nRefuse("bad text arg");
+        }
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < 0x20 || c == 0x7F || c == '"' || c == '\''
+                    || c == '`' || c == '\\') {
+                return nRefuse("bad text character");
+            }
+        }
+        String ttl = "";
+        if (args.size() == 2) {
+            ttl = args.get(1);
+            if (ttl == null || ttl.isEmpty() || ttl.length() > 4) {
+                return nRefuse("bad ttl");
+            }
+            for (int i = 0; i < ttl.length(); i++) {
+                char c = ttl.charAt(i);
+                if (c < '0' || c > '9') return nRefuse("bad ttl");
+            }
+        }
+        return new NativeGate(true, "pill_post", null, text,
+                new String[]{text, ttl});
     }
 
     /**

@@ -124,6 +124,8 @@ public final class ShellBridge {
                     ? CameraRouter.execute(ctx, ng.op, ng.arg)
                     : "unlock".equals(ng.op)
                     ? UnlockRouter.execute(ctx)
+                    : "pill_post".equals(ng.op) || "pill_clear".equals(ng.op)
+                    ? TakeoverUi.executePillMessage(ctx, ng.op, ng.args)
                     : NativeCommands.execute(ctx, ng.op, ng.arg);
             BridgeLog.log(ctx, "SHELL", logId + " native " + template
                     + " -> ok=" + r.ok + " " + r.ms + "ms"

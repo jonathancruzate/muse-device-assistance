@@ -87,6 +87,20 @@ import java.util.concurrent.TimeUnit;
  *    the takeover pink 0xFFE85A8C; the touch-overlay effects keep
  *    that pink, unchanged.
  *
+ * v1.45.0: the pill is also a free-standing MESSAGE surface
+ *    (Jonathan's grant, 2026-12-04: "You can use this to send me
+ *    messages throughout the day too"). The pill_post / pill_clear
+ *    templates post a promoted Live Update carrying one short
+ *    message from Stef under its OWN notification id
+ *    (MSG_NOTIF_ID), with the takeover pill's exact styling,
+ *    auto-clearing after a TTL (default 30 min, clamped 1..240).
+ *    It is NOT tied to a takeover session: a session starting or
+ *    ending never touches it, and it never touches the session
+ *    pill. Usage rules live in the skill: short, genuinely useful
+ *    daytime messages; never in Night mode; one message per
+ *    matter; it does not replace chat for anything needing a
+ *    reply.
+ *
  * Session model: a session begins at the first screen action (any
  * input, a shot, or a stream start) and ends on screen_stop /
  * stream end, or after IDLE_TIMEOUT_MS with no screen action. No
@@ -106,12 +120,23 @@ public final class TakeoverUi {
      *  even if the live ripple already faded. */
     public static final long SHOT_MARKER_WINDOW_MS = 15_000;
 
-    private static final int NOTIF_ID = 7413;
+    public static final int NOTIF_ID = 7413;
+    /** v1.45.0: the message pill's OWN notification id, distinct
+     *  from the takeover pill's NOTIF_ID so the two surfaces never
+     *  clobber each other (gate-pinned). */
+    public static final int MSG_NOTIF_ID = 7414;
     private static final String CHANNEL = "takeover";
     /** v1.44.1: the Live Update accent color, Muse blue (the lead
      *  color of the Muse brand gradient). Through v1.44.0 the pill
      *  tinted the takeover pink 0xFFE85A8C. */
     private static final int ACCENT_MUSE_BLUE = 0xFF0082FB;
+    /** v1.45.0 message pill bounds (pure halves gate-tested). */
+    public static final int PILL_TEXT_MAX = 120;
+    public static final int PILL_TTL_DEFAULT_MIN = 30;
+    public static final int PILL_TTL_MIN_MIN = 1;
+    public static final int PILL_TTL_MAX_MIN = 240;
+    /** The message pill's title: the sender, in one word. */
+    public static final String MSG_TITLE = "Stef";
     private static final long TAP_LIFE_MS = 1200;
     private static final long SWIPE_FADE_MS = 500;
 
@@ -141,11 +166,22 @@ public final class TakeoverUi {
     private static volatile String promoFailure = "";
     private static volatile String promoLoggedKey = "";
 
+    // ---- message pill state (v1.45.0; independent of the session
+    // state above: a takeover session starting or ending never
+    // touches these, and the message pill never touches NOTIF_ID) --
+    private static volatile boolean msgActive = false;
+    private static volatile String msgText = "";
+    private static volatile long msgPostedAt = 0;
+    private static volatile long msgExpiresAt = 0;
+    private static volatile int msgTtlMin = 0;
+
     private static HandlerThread uiThread;
     private static Handler ui;
     private static FxView fxView;
 
     private static final Runnable END_RUNNABLE = () -> endSessionInternal();
+    private static final Runnable MSG_EXPIRE_RUNNABLE =
+            () -> clearMessageInternal("expired");
 
     private static synchronized Handler ui() {
         if (ui == null) {
@@ -209,6 +245,37 @@ public final class TakeoverUi {
             case "lock": return "Stef locked the screen";
             default: return "Stef is driving this phone";
         }
+    }
+
+    // ---- message pill pure logic (v1.45.0, gate-suite tested) -------
+
+    /** Pure: clamp a message-pill TTL in minutes to 1..240. */
+    public static int clampTtlMinutes(int ttlMinutes) {
+        if (ttlMinutes < PILL_TTL_MIN_MIN) return PILL_TTL_MIN_MIN;
+        if (ttlMinutes > PILL_TTL_MAX_MIN) return PILL_TTL_MAX_MIN;
+        return ttlMinutes;
+    }
+
+    /** Pure: a raw TTL slot (pill_post's optional second arg) to
+     *  minutes. Absent or unreadable is the default; a readable
+     *  value is clamped. The gate refuses non-numeric slots before
+     *  this is reached; the default here keeps the function total. */
+    public static int parseTtlMinutes(String raw) {
+        if (raw == null || raw.isEmpty()) return PILL_TTL_DEFAULT_MIN;
+        try {
+            return clampTtlMinutes(Integer.parseInt(raw.trim()));
+        } catch (NumberFormatException e) {
+            return PILL_TTL_DEFAULT_MIN;
+        }
+    }
+
+    /** Pure: clamp message text to the pill's sane length.
+     *  Overlong text is truncated to PILL_TEXT_MAX chars with the
+     *  ellipsis inside the budget. Null reads as empty. */
+    public static String clampPillText(String text) {
+        if (text == null) return "";
+        if (text.length() <= PILL_TEXT_MAX) return text;
+        return text.substring(0, PILL_TEXT_MAX - 3) + "...";
     }
 
     // ---- promotion logic (pure halves are gate-suite tested) -------
@@ -580,53 +647,71 @@ public final class TakeoverUi {
         return android.R.drawable.presence_video_online;
     }
 
+    /**
+     * The ONE construction path for both pills (the takeover pill
+     * and the v1.45.0 message pill): same channel, same styling,
+     * same promotion machinery — the two surfaces differ only in
+     * notification id, title, text, and PendingIntent request code.
+     * v1.43.1: promotion inputs are READ and RECORDED on every
+     * post — the grant, the platform's can-post answer, and (in
+     * applyLiveUpdateStyle) each reflective step's outcome.
+     * v1.43.0 assumed all of it and swallowed every failure, which
+     * is why a never-requested permission silently cost the pill
+     * its promotion all night. Null when there is no notification
+     * service or the build itself failed.
+     */
+    private static Notification buildPillNotification(Context app, String title,
+                                                      String text, int requestCode) {
+        NotificationManager nm = (NotificationManager)
+                app.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return null;
+        NotificationChannel ch = new NotificationChannel(
+                CHANNEL, "Stef is driving", NotificationManager.IMPORTANCE_DEFAULT);
+        ch.setSound(null, null);
+        ch.setDescription("Live status while Muse drives this phone");
+        nm.createNotificationChannel(ch);
+        promoStyleOk = false;
+        promoRequestOk = false;
+        promoCriticalOk = false;
+        promoStyledOk = false;
+        promoFailure = "";
+        promoPermGranted = promotedPermissionGranted(app);
+        promoCanPost = canPostPromoted(app);
+        Integer gate = nowBarGateValue(app);
+        if (gate != null) promoNowBarGate = gate;
+        Intent open = new Intent(app, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(app, requestCode, open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Builder b = new Notification.Builder(app, CHANNEL)
+                .setSmallIcon(statIcon(app))
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                // v1.44.0 (LiveBridge parity, from the agy
+                // decomposition): public lock-screen visibility,
+                // progress category, no timestamp, and the accent
+                // that tints the One UI pill/chip (v1.44.1: Muse
+                // blue; the touch-overlay effects keep the
+                // takeover pink).
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setCategory(Notification.CATEGORY_PROGRESS)
+                .setShowWhen(false)
+                .setColor(ACCENT_MUSE_BLUE);
+        applyLiveUpdateStyle(b, text);
+        return b.build();
+    }
+
     private static void postPill(Context app, String text) {
         try {
             NotificationManager nm = (NotificationManager)
                     app.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
-            NotificationChannel ch = new NotificationChannel(
-                    CHANNEL, "Stef is driving", NotificationManager.IMPORTANCE_DEFAULT);
-            ch.setSound(null, null);
-            ch.setDescription("Live status while Muse drives this phone");
-            nm.createNotificationChannel(ch);
-            // v1.43.1: promotion inputs are READ and RECORDED on
-            // every post — the grant, the platform's can-post answer,
-            // and (in applyLiveUpdateStyle) each reflective step's
-            // outcome. v1.43.0 assumed all of it and swallowed every
-            // failure, which is why a never-requested permission
-            // silently cost the pill its promotion all night.
-            promoStyleOk = false;
-            promoRequestOk = false;
-            promoCriticalOk = false;
-            promoStyledOk = false;
-            promoFailure = "";
-            promoPermGranted = promotedPermissionGranted(app);
-            promoCanPost = canPostPromoted(app);
-            Integer gate = nowBarGateValue(app);
-            if (gate != null) promoNowBarGate = gate;
-            Intent open = new Intent(app, MainActivity.class);
-            PendingIntent pi = PendingIntent.getActivity(app, 7413, open,
-                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            Notification.Builder b = new Notification.Builder(app, CHANNEL)
-                    .setSmallIcon(statIcon(app))
-                    .setContentTitle("Stef is driving this phone")
-                    .setContentText(text)
-                    .setContentIntent(pi)
-                    .setOngoing(true)
-                    .setOnlyAlertOnce(true)
-                    // v1.44.0 (LiveBridge parity, from the agy
-                    // decomposition): public lock-screen visibility,
-                    // progress category, no timestamp, and the accent
-                    // that tints the One UI pill/chip (v1.44.1: Muse
-                    // blue; the touch-overlay effects keep the
-                    // takeover pink).
-                    .setVisibility(Notification.VISIBILITY_PUBLIC)
-                    .setCategory(Notification.CATEGORY_PROGRESS)
-                    .setShowWhen(false)
-                    .setColor(ACCENT_MUSE_BLUE);
-            applyLiveUpdateStyle(b, text);
-            nm.notify(NOTIF_ID, b.build());
+            Notification n = buildPillNotification(
+                    app, "Stef is driving this phone", text, NOTIF_ID);
+            if (n == null) return;
+            nm.notify(NOTIF_ID, n);
             recordPromotionVerdict(app);
         } catch (Exception e) {
             BridgeLog.log(app, "SCREEN", "takeover pill failed: "
@@ -654,6 +739,110 @@ public final class TakeoverUi {
                     + " nowbar_gate=" + nowBarGateLabel(promoNowBarGate)
                     + (promoFailure.isEmpty() ? "" : " failure=" + promoFailure));
         }
+    }
+
+    // ---- the message pill (v1.45.0) ----------------------------------
+    // A free-standing promoted Live Update carrying one short
+    // message from Stef, under MSG_NOTIF_ID — fully independent of
+    // the takeover session: postPill / endSessionInternal only ever
+    // touch NOTIF_ID, and nothing here touches NOTIF_ID. Auto-
+    // expire runs on the same UI Handler as the session idle
+    // timeout (this codebase's timed-work primitive); a re-post
+    // replaces the message and re-arms the expiry.
+
+    /** Entry point for the pill_post / pill_clear templates
+     *  (ShellBridge routes the gated ops here). Never throws. */
+    public static LoopbackAdb.Result executePillMessage(Context ctx, String op,
+                                                        String[] args) {
+        long t0 = System.currentTimeMillis();
+        try {
+            final Context app = ctx.getApplicationContext();
+            lastCtx = app;
+            if ("pill_clear".equals(op)) {
+                ui().post(() -> clearMessageInternal("command"));
+                return new LoopbackAdb.Result(true, "pill_cleared",
+                        System.currentTimeMillis() - t0, null);
+            }
+            // pill_post: args = {text, ttlRaw} from checkPillPost.
+            final String text = (args != null && args.length > 0) ? args[0] : "";
+            final String ttlRaw = (args != null && args.length > 1) ? args[1] : "";
+            final int ttlMin = parseTtlMinutes(ttlRaw);
+            final String clamped = clampPillText(text);
+            final CountDownLatch done = new CountDownLatch(1);
+            final boolean[] posted = new boolean[1];
+            ui().post(() -> {
+                posted[0] = postMessageInternal(app, clamped, ttlMin);
+                done.countDown();
+            });
+            done.await(5, TimeUnit.SECONDS);
+            if (!posted[0]) {
+                return new LoopbackAdb.Result(false, "",
+                        System.currentTimeMillis() - t0, "pill_post_failed");
+            }
+            return new LoopbackAdb.Result(true,
+                    "pill_posted ttl_min=" + ttlMin + " expires_at=" + msgExpiresAt,
+                    System.currentTimeMillis() - t0, null);
+        } catch (Exception e) {
+            return new LoopbackAdb.Result(false, "",
+                    System.currentTimeMillis() - t0,
+                    e.getClass().getSimpleName() + " " + e.getMessage());
+        }
+    }
+
+    /** UI thread: post (or replace) the message pill and (re)arm
+     *  its expiry. False when the post itself failed. */
+    private static boolean postMessageInternal(Context app, String text,
+                                               int ttlMin) {
+        lastCtx = app;
+        try {
+            NotificationManager nm = (NotificationManager)
+                    app.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return false;
+            Notification n = buildPillNotification(
+                    app, MSG_TITLE, text, MSG_NOTIF_ID);
+            if (n == null) return false;
+            nm.notify(MSG_NOTIF_ID, n);
+            recordPromotionVerdict(app);
+            long now = System.currentTimeMillis();
+            msgActive = true;
+            msgText = text;
+            msgPostedAt = now;
+            msgTtlMin = ttlMin;
+            msgExpiresAt = now + ttlMin * 60_000L;
+            Handler h = ui;
+            if (h != null) {
+                h.removeCallbacks(MSG_EXPIRE_RUNNABLE);
+                h.postDelayed(MSG_EXPIRE_RUNNABLE, ttlMin * 60_000L);
+            }
+            BridgeLog.log(app, "PILL", "message posted ttl_min=" + ttlMin
+                    + " text=\"" + text + "\"");
+            return true;
+        } catch (Exception e) {
+            BridgeLog.log(app, "PILL", "message post failed: "
+                    + e.getClass().getSimpleName() + " " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** UI thread: cancel the message pill (never the takeover
+     *  pill) and disarm its expiry. Idempotent. */
+    private static void clearMessageInternal(String why) {
+        Handler h = ui;
+        if (h != null) h.removeCallbacks(MSG_EXPIRE_RUNNABLE);
+        if (!msgActive) return;
+        msgActive = false;
+        msgText = "";
+        msgPostedAt = 0;
+        msgExpiresAt = 0;
+        msgTtlMin = 0;
+        Context c = lastCtx;
+        if (c == null) return;
+        try {
+            NotificationManager nm = (NotificationManager)
+                    c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(MSG_NOTIF_ID);
+        } catch (Exception ignored) {}
+        BridgeLog.log(c, "PILL", "message cleared (" + why + ")");
     }
 
     /**
@@ -744,6 +933,16 @@ public final class TakeoverUi {
             p.put("nowbar_gate_raw", promoNowBarGate);
             if (!promoFailure.isEmpty()) p.put("last_failure", promoFailure);
             o.put("promotion", p);
+            JSONObject m = new JSONObject();
+            m.put("active", msgActive);
+            m.put("notif_id", MSG_NOTIF_ID);
+            if (msgActive) {
+                m.put("text", msgText);
+                m.put("posted_at", msgPostedAt);
+                m.put("expires_at", msgExpiresAt);
+                m.put("ttl_min", msgTtlMin);
+            }
+            o.put("message_pill", m);
         } catch (Exception ignored) {}
         return o;
     }
