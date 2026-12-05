@@ -88,6 +88,7 @@ public final class Reconciler {
         String low = gtRunning.toLowerCase();
         if (low.contains("at home") || low.contains("switch home")) return "Home";
         if (low.contains("sleep")) return "Sleep";
+        if (low.contains("wake-up") || low.contains("wake up")) return "Morning";
         if (low.contains("morning")) return "Morning";
         return mode;
     }

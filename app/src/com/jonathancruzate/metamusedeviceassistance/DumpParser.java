@@ -20,7 +20,7 @@ public final class DumpParser {
     public static final class Result {
         public boolean parseOk;
         public String mode;        // field 1, e.g. "Home", "Sleep", "None"
-        public String running;     // running-routines list text, "" if not found
+        public String running = ""; // running-routines list text, "" if not found
         public List<String> fields = new ArrayList<>();
     }
 
@@ -69,17 +69,61 @@ public final class DumpParser {
         return r;
     }
 
-    private static boolean looksLikeRoutineList(String f) {
-        String low = f.toLowerCase();
+    /** Single-routine names Samsung renders alone (no comma) when
+     *  exactly one routine is running — the live linked names from
+     *  routines-export/README.md plus their pre-rename forms. */
+    private static final Set<String> KNOWN_SINGLE_ROUTINES = new HashSet<>(Arrays.asList(
+            "at home",
+            "switch away mode", "switch home mode", "switch sleep mode",
+            "switch theater mode", "switch driving mode", "switch exercise mode",
+            "switch work mode", "switch relax mode", "switch meeting mode",
+            "switch power saving standard", "switch power saving maximum",
+            "turn on away mode", "turn on home mode", "turn on sleep mode",
+            "turn on theater mode", "turn on driving mode", "turn on exercise mode",
+            "turn on work mode", "turn on relax mode",
+            "turn on wake-up time", "turn on wake up time", "wake-up time",
+            "turn on before bed", "before bed",
+            "turn on commute to home", "turn on commute to work",
+            "commute to home", "commute to work",
+            "meeting", "device status full"));
+
+    /** Mode words a "<word> mode" single field may name. */
+    private static final Set<String> MODE_WORDS = new HashSet<>(Arrays.asList(
+            "home", "sleep", "away", "morning", "theater", "cinema", "driving",
+            "exercise", "workout", "work", "relax", "meeting"));
+
+    static boolean looksLikeRoutineList(String f) {
+        String low = f.toLowerCase().trim();
+        if (low.isEmpty()) return false;
         if (low.matches(".*\\b(january|february|march|april|may|june|july|august|september|october|november|december)\\b.*")) return false;
         if (low.contains("%") || low.equals("on") || low.equals("off")) return false;
         if (low.contains("charging")) return false;
+        // Clock times and numeric dates are never routine lists.
+        if (low.matches(".*\\d+:\\d+.*")) return false;
+        if (low.matches(".*\\d{1,2}/\\d{1,2}.*")) return false;
+        // A bare mode name is field 1's vocabulary, not a running list
+        // ("At Home" is the one exception, handled by the set below).
+        if (KNOWN_MODES.contains(low)) return false;
         // "X, Y, or N other(s)" is the canonical Samsung list rendering.
         if (low.matches(".*,.*\\bor\\b.*\\bother.*")) return true;
         // A comma list of named routines also qualifies when it names a
         // known routine/mode word.
         if (f.contains(",") && (low.contains("mode") || low.contains("home")
                 || low.contains("routine") || low.contains("device status"))) return true;
+        // Single-routine rendering (v1.46.0 fix, 2026-12-04): with exactly
+        // one routine running Samsung renders just its name, no comma —
+        // the old comma-only rule parsed running="" for every
+        // single-routine state, which hid the Away latch from the
+        // reconciler and stranded seq 270/272/273/274 as not_engaged.
+        if (KNOWN_SINGLE_ROUTINES.contains(low)) return true;
+        if (low.startsWith("switch ")) return true;
+        if (low.startsWith("turn on ")) return true;
+        if (low.contains("switch")) return true;
+        // "<mode word> mode" alone (e.g. a renamed switch routine).
+        if (low.endsWith(" mode")) {
+            String head = low.substring(0, low.length() - 5).trim();
+            if (MODE_WORDS.contains(head)) return true;
+        }
         return false;
     }
 

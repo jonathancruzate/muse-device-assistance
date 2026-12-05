@@ -1,5 +1,6 @@
 import com.jonathancruzate.metamusedeviceassistance.ShellAllowlist;
 import com.jonathancruzate.metamusedeviceassistance.Actuation;
+import com.jonathancruzate.metamusedeviceassistance.DumpParser;
 import com.jonathancruzate.metamusedeviceassistance.Reconciler;
 import java.util.*;
 public class ShellAllowlistTest {
@@ -1074,6 +1075,99 @@ public class ShellAllowlistTest {
             "v1.45 gate: pill_clear allowed");
     expect(!ShellAllowlist.checkNative("pill_clear", List.of("x")).allowed,
             "v1.45 gate: pill_clear arg refused");
+
+    // ---- v1.46.0: DumpParser single-routine running list ----
+    // Exactly one routine running renders as its bare name (no
+    // comma). Every house-mode single state must parse running != ""
+    // (the pre-fix comma-only rule returned "" for all of these).
+    expect("Switch Away mode".equals(DumpParser.parse(
+            "Home | Switch Away mode | December 4, 2026 | 10:04 PM").running),
+            "v1.46 parser: lone Switch Away mode is the running list");
+    expect("Switch Home mode".equals(DumpParser.parse(
+            "None | Switch Home mode | December 4, 2026 | 10:04 PM").running),
+            "v1.46 parser: lone Switch Home mode is the running list");
+    expect("Switch Sleep mode".equals(DumpParser.parse(
+            "None | Switch Sleep mode | December 4, 2026 | 10:04 PM").running),
+            "v1.46 parser: lone Switch Sleep mode is the running list");
+    expect("Turn on Wake-up time".equals(DumpParser.parse(
+            "None | Turn on Wake-up time | December 4, 2026 | 7:00 AM").running),
+            "v1.46 parser: lone Turn on Wake-up time is the running list");
+    expect("At Home".equals(DumpParser.parse(
+            "None | At Home | December 4, 2026 | 10:04 PM").running),
+            "v1.46 parser: lone At Home is the running list");
+    expect(DumpParser.parse(
+            "Home | Switch Away mode | December 4, 2026 | 10:04 PM").parseOk,
+            "v1.46 parser: single-routine dump still parse_ok");
+    // Multi-routine renderings keep working.
+    expect("At Home, Switch Away mode, or 1 other".equals(DumpParser.parse(
+            "Home | At Home, Switch Away mode, or 1 other | December 4, 2026").running),
+            "v1.46 parser: canonical X, Y, or N others still parses");
+    expect("At Home, Switch Away mode".equals(DumpParser.parse(
+            "Home | At Home, Switch Away mode | December 4, 2026").running),
+            "v1.46 parser: comma list still parses");
+    // Negative cases: other dump field types are never the list.
+    expect("".equals(DumpParser.parse(
+            "Home | December 4, 2026 | 10:04 PM | 85%").running),
+            "v1.46 parser: date/time/percent fields are not a running list");
+    expect("".equals(DumpParser.parse(
+            "Home | 85% | On | Charging").running),
+            "v1.46 parser: percent/on/charging fields are not a running list");
+    expect("".equals(DumpParser.parse(
+            "Home | Off | 12/04/2026 | 10:04 PM").running),
+            "v1.46 parser: off/numeric-date/time fields are not a running list");
+    expect("".equals(DumpParser.parse(
+            "Home | Home | December 4, 2026 | 10:04 PM").running),
+            "v1.46 parser: bare mode name is not a running list");
+    expect("".equals(DumpParser.parse(
+            "None | None | December 4, 2026 | 10:04 PM").running),
+            "v1.46 parser: no routines running parses empty");
+    // Reconciler-level consequences of the single-routine states.
+    expect(Actuation.awayLatched(DumpParser.parse(
+            "Home | Switch Away mode | December 4, 2026").running),
+            "v1.46 reconciler: lone Switch Away -> awayLatched true");
+    expect(!Actuation.awayLatched(DumpParser.parse(
+            "Home | At Home | December 4, 2026").running),
+            "v1.46 reconciler: lone At Home -> awayLatched false");
+    expect("Home".equals(Reconciler.resolveObservedMode("None",
+            DumpParser.parse("None | At Home | December 4, 2026").running)),
+            "v1.46 reconciler: lone At Home resolves Home");
+    expect("Home".equals(Reconciler.resolveObservedMode("None",
+            DumpParser.parse("None | Switch Home mode | December 4, 2026").running)),
+            "v1.46 reconciler: lone Switch Home mode resolves Home");
+    expect("Sleep".equals(Reconciler.resolveObservedMode("None",
+            DumpParser.parse("None | Switch Sleep mode | December 4, 2026").running)),
+            "v1.46 reconciler: lone Switch Sleep mode resolves Sleep");
+    expect("Morning".equals(Reconciler.resolveObservedMode("None",
+            DumpParser.parse("None | Turn on Wake-up time | December 4, 2026").running)),
+            "v1.46 reconciler: lone Turn on Wake-up time resolves Morning");
+    // The latch-aware plan the manual recovery proved: home target
+    // with the Away latch latched plans away_off BEFORE fire:home.
+    expect(Actuation.planSteps("home", "Home",
+            DumpParser.parse("Home | Switch Away mode | December 4, 2026").running)
+                    .equals(List.of("away_off")),
+            "v1.46 plan: home + lone Away latch -> [away_off] only");
+    expect(Actuation.planSteps("home", "None",
+            DumpParser.parse("None | Switch Away mode | December 4, 2026").running)
+                    .equals(List.of("away_off", "fire:home")),
+            "v1.46 plan: modeless + lone Away latch -> latch clears before target");
+
+    // ---- v1.46.0: bounded actuation recovery (pure) ----
+    expect(Actuation.BLOCK_COOLDOWN_MS == 25 * 60 * 1000,
+            "v1.46 recovery: cooldown is 25 min");
+    expect(Actuation.RECOVERY_MAX == 3,
+            "v1.46 recovery: per-seq cap is 3");
+    expect(!Actuation.recoveryDue(1000000L, 1000000L + 24 * 60 * 1000, 0),
+            "v1.46 recovery: not due before cooldown");
+    expect(Actuation.recoveryDue(1000000L, 1000000L + 25 * 60 * 1000, 0),
+            "v1.46 recovery: due at cooldown");
+    expect(Actuation.recoveryDue(1000000L, 1000000L + 60 * 60 * 1000, 2),
+            "v1.46 recovery: due on the last allowed attempt");
+    expect(!Actuation.recoveryDue(1000000L, 1000000L + 60 * 60 * 1000, 3),
+            "v1.46 recovery: cap reached -> never due");
+    expect(!Actuation.recoveryDue(0L, 9999999999L, 0),
+            "v1.46 recovery: no block recorded -> not due");
+    expect(Actuation.recoveryExhausted(3) && !Actuation.recoveryExhausted(2),
+            "v1.46 recovery: exhausted only at the cap");
 
     System.out.println(fails==0?"ALL_PASS":"FAILURES:"+fails);
   }

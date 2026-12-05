@@ -80,6 +80,9 @@ public final class Store {
     public static final String K_ACT_BLOCKED_SEQ = "act_blocked_seq";
     public static final String K_ACT_BLOCKED_SIG = "act_blocked_sig";
     public static final String K_ACT_BLOCKED_REASON = "act_blocked_reason";
+    public static final String K_ACT_BLOCKED_AT = "act_blocked_at";
+    public static final String K_ACT_RECOVERY_SEQ = "act_recovery_seq";
+    public static final String K_ACT_RECOVERY_COUNT = "act_recovery_count";
     public static final String K_ACT_DEC_AT = "act_dec_at";
     public static final String K_ACT_DEC_SEQ = "act_dec_seq";
     public static final String K_ACT_DEC_DESIRED = "act_dec_desired";

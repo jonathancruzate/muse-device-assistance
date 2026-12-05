@@ -3316,3 +3316,49 @@ readout. Full record: `docs/v1.45.0-pill-messages-2026-12-04.md`.
   short `pill_post` test, check the Now Bar on the lock
   screen, confirm coexistence with the takeover pill, and
   let one message expire on its TTL.
+
+## v1.46.0: single-routine dump parsing + bounded actuation recovery (2026-12-04)
+
+Full record: `docs/v1.46.0-dumpparser-single-routine-2026-12-04.md`.
+
+- **The bug:** `DumpParser.looksLikeRoutineList()` required a
+  comma, so a single running routine (Samsung renders just its
+  name: "Switch Away mode", "Switch Home mode", "At Home")
+  parsed `running` as "". The Away latch became invisible
+  (awayLatched always false), targets fired over the latch,
+  seq 270/272/273/274 all ended not_engaged and blocked, and
+  seq 274 sat blocked from 15:30 UTC until Jonathan's 22:04 EST
+  screenshot. **Rule for life: a dump's running list may be a
+  bare routine name; never assume the comma form.**
+- **Parser now:** single fields are accepted when they exactly
+  match a known routine name (the routines-export linked names
+  + pre-rename forms), start with "Switch "/"Turn on ", contain
+  "switch", or are a "<known mode word> mode"; negative guards
+  (month names, %, bare on/off, charging, clock times, numeric
+  dates, bare mode names) run first. `Reconciler` also resolves
+  "Turn on Wake-up time" -> Morning. `Result.running` is ""
+  (never null) when no list is found.
+- **Bounded recovery:** a blocked plan expires after a
+  **25-minute cooldown** and replans from fresh ground truth
+  (latch-aware with the fixed parser), at most **3 recovery
+  attempts per desired seq**, then it stays blocked. Fail-closed
+  gates unchanged. The report's actuation object carries
+  `blocked_at`, `recovery_attempts`, `recovery_max`,
+  `block_cooldown_ms`.
+- **Server backstop:** the `mode-reconcile-backstop` hook gained
+  a blocked-actuation leg + THIRD WAKE CLASS
+  "da-blocked-stranded": verdict=drift + actuation blocked
+  >20 min (from the HA per-device report) wakes a worker once
+  per seq to heal with the latch-aware sequence (fresh dump;
+  toggle Switch Away off first when latched and the target is
+  not away; fire the target; fresh dump; verify in_sync).
+- **Gates/build/install:** 514 PASS, 0 FAIL. APK 6,265,816
+  bytes, SHA-256
+  c66e296c51cdf7a6e738869af5196c1bdb856f39eac2c30eeac6900ea153603f,
+  versionCode 65. Installed on the Fold8 via the VM ADB lane
+  (self_update serve tunnel still down), dumpsys-verified
+  1.46.0/65, and live-proven with a full away -> home cycle:
+  away seq 275 in_sync with running exactly "Switch Away mode"
+  (last_fire verified); home seq 276 planned away_off ->
+  verified -> fire:home -> verified -> in_sync, running
+  "Switch Home mode". Desired left at home.

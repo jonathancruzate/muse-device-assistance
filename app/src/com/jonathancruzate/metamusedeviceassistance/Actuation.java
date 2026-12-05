@@ -57,6 +57,28 @@ public final class Actuation {
 
     static final long GT_FRESH_MS = 30 * 60 * 1000;
     static final int VERIFY_CYCLES_MAX = 3;
+    // Bounded recovery (v1.46.0, 2026-12-04 — Jonathan: "Make sure
+    // this never happens again"): a blocked plan must not strand the
+    // phone indefinitely (seq 274 blocked at 15:30 UTC and sat until
+    // 22:04 EST). After BLOCK_COOLDOWN_MS the block expires, the plan
+    // is recomputed from fresh ground truth (with the v1.46 parser
+    // the replanned plan is latch-aware), and execution resumes —
+    // at most RECOVERY_MAX times per desired seq; after that the
+    // plan stays blocked for the seq (fail-closed, as before).
+    public static final long BLOCK_COOLDOWN_MS = 25 * 60 * 1000;
+    public static final int RECOVERY_MAX = 3;
+
+    /** Pure: is a block recorded at blockedAt due for a recovery
+     *  replan at now, given how many recoveries this seq has used? */
+    public static boolean recoveryDue(long blockedAt, long now, int attempts) {
+        return blockedAt > 0 && attempts < RECOVERY_MAX
+                && now - blockedAt >= BLOCK_COOLDOWN_MS;
+    }
+
+    /** Pure: has this seq used up its bounded recoveries? */
+    public static boolean recoveryExhausted(int attempts) {
+        return attempts >= RECOVERY_MAX;
+    }
 
     private Actuation() {}
 
@@ -275,6 +297,9 @@ public final class Actuation {
             Store.put(ctx, Store.K_ACT_BLOCKED_SEQ, -1);
             Store.put(ctx, Store.K_ACT_BLOCKED_SIG, "");
             Store.put(ctx, Store.K_ACT_BLOCKED_REASON, "");
+            Store.put(ctx, Store.K_ACT_BLOCKED_AT, 0);
+            Store.put(ctx, Store.K_ACT_RECOVERY_SEQ, seq);
+            Store.put(ctx, Store.K_ACT_RECOVERY_COUNT, 0);
             if (!steps.isEmpty()) {
                 BridgeLog.log(ctx, "ACTUATION", "plan for desired " + desired
                         + " seq " + seq + ": " + steps);
@@ -291,10 +316,50 @@ public final class Actuation {
         String sig = sigOf(desired, steps);
         if (Store.getLong(ctx, Store.K_ACT_BLOCKED_SEQ, -1) == seq
                 && sig.equals(Store.get(ctx, Store.K_ACT_BLOCKED_SIG, ""))) {
-            decision(ctx, now, seq, desired, effMode, verdict, "blocked",
-                    steps.get(index), targetOfStep(steps.get(index)), "",
-                    Store.get(ctx, Store.K_ACT_BLOCKED_REASON, "blocked"));
-            return;
+            long blockedAt = Store.getLong(ctx, Store.K_ACT_BLOCKED_AT, 0);
+            int attempts = Store.getLong(ctx, Store.K_ACT_RECOVERY_SEQ, -1) == seq
+                    ? (int) Store.getLong(ctx, Store.K_ACT_RECOVERY_COUNT, 0) : 0;
+            if (recoveryDue(blockedAt, now, attempts) && gtFresh) {
+                // Bounded recovery: expire the block and replan from
+                // fresh ground truth, then fall through to execute
+                // the replanned plan's first step this cycle. All
+                // fail-closed gates below still apply to the fire.
+                int nextAttempts = attempts + 1;
+                Store.put(ctx, Store.K_ACT_RECOVERY_SEQ, seq);
+                Store.put(ctx, Store.K_ACT_RECOVERY_COUNT, nextAttempts);
+                Store.put(ctx, Store.K_ACT_BLOCKED_SEQ, -1);
+                Store.put(ctx, Store.K_ACT_BLOCKED_SIG, "");
+                Store.put(ctx, Store.K_ACT_BLOCKED_REASON, "");
+                Store.put(ctx, Store.K_ACT_BLOCKED_AT, 0);
+                steps = planSteps(desired, effMode, gtRunning);
+                index = 0;
+                savePlan(ctx, seq, desired, steps, index);
+                sig = sigOf(desired, steps);
+                recordHistory(ctx, now, seq, desired, "recovery_replan", "",
+                        "", "attempt " + nextAttempts + " of " + RECOVERY_MAX);
+                BridgeLog.log(ctx, "ACTUATION", "blocked plan for seq " + seq
+                        + " expired after cooldown; recovery replan "
+                        + nextAttempts + " of " + RECOVERY_MAX + ": " + steps);
+                if (steps.isEmpty() || index >= steps.size()) {
+                    decision(ctx, now, seq, desired, effMode, verdict, "none",
+                            "", "", "",
+                            "recovery replan complete; awaiting an in-sync verdict");
+                    return;
+                }
+            } else {
+                String reason = Store.get(ctx, Store.K_ACT_BLOCKED_REASON, "blocked");
+                if (recoveryExhausted(attempts)) {
+                    reason += " (recovery attempts exhausted: " + attempts
+                            + " of " + RECOVERY_MAX + "; stays blocked for this seq)";
+                } else if (blockedAt > 0) {
+                    reason += " (recovery replan due in "
+                            + Math.max(0, (BLOCK_COOLDOWN_MS - (now - blockedAt)) / 60000)
+                            + " min; attempt " + (attempts + 1) + " of " + RECOVERY_MAX + ")";
+                }
+                decision(ctx, now, seq, desired, effMode, verdict, "blocked",
+                        steps.get(index), targetOfStep(steps.get(index)), "", reason);
+                return;
+            }
         }
 
         String step = steps.get(index);
@@ -419,6 +484,7 @@ public final class Actuation {
         Store.put(ctx, Store.K_ACT_BLOCKED_SEQ, seq);
         Store.put(ctx, Store.K_ACT_BLOCKED_SIG, sig == null ? "" : sig);
         Store.put(ctx, Store.K_ACT_BLOCKED_REASON, reason == null ? "" : reason);
+        Store.put(ctx, Store.K_ACT_BLOCKED_AT, System.currentTimeMillis());
     }
 
     private static void setLastFire(Context ctx, long seq, String desired,
@@ -520,6 +586,14 @@ public final class Actuation {
             dec.put("routine", Store.get(ctx, Store.K_ACT_DEC_ROUTINE, ""));
             dec.put("reason", Store.get(ctx, Store.K_ACT_DEC_REASON, ""));
             o.put("decision", dec);
+            o.put("blocked_at", Store.getLong(ctx, Store.K_ACT_BLOCKED_AT, 0));
+            o.put("blocked_seq", Store.getLong(ctx, Store.K_ACT_BLOCKED_SEQ, -1));
+            o.put("recovery_attempts",
+                    Store.getLong(ctx, Store.K_ACT_RECOVERY_SEQ, -1)
+                            == Store.getLong(ctx, Store.K_ACT_DEC_SEQ, -1)
+                            ? Store.getLong(ctx, Store.K_ACT_RECOVERY_COUNT, 0) : 0);
+            o.put("recovery_max", RECOVERY_MAX);
+            o.put("block_cooldown_ms", BLOCK_COOLDOWN_MS);
             long lfAt = Store.getLong(ctx, Store.K_ACT_LF_AT, 0);
             if (lfAt != 0) {
                 JSONObject lf = new JSONObject();
