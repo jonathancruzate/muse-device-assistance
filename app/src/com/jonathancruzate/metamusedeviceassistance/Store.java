@@ -77,6 +77,7 @@ public final class Store {
     public static final String K_ACT_PENDING_DESIRED = "act_pending_desired";
     public static final String K_ACT_PENDING_AT = "act_pending_at";
     public static final String K_ACT_PENDING_CYCLES = "act_pending_cycles";
+    public static final String K_ACT_PENDING_GT_AT = "act_pending_gt_at"; // gt timestamp at fire time (v1.47.0 verify gate)
     public static final String K_ACT_BLOCKED_SEQ = "act_blocked_seq";
     public static final String K_ACT_BLOCKED_SIG = "act_blocked_sig";
     public static final String K_ACT_BLOCKED_REASON = "act_blocked_reason";

@@ -157,9 +157,13 @@ public final class Reconciler {
         }
 
         // Drifted-latch case: a mode reads active but its switch routine is
-        // not in the running list.
+        // not in the running list. A TRUNCATED running list ("A, B, or
+        // N others") cannot prove that: the switch routine may be one
+        // of the hidden "others", so absence on a truncated list is
+        // inconclusive and never generates latch steps (v1.47.0).
         StringBuilder plan = new StringBuilder();
         if (!"none".equalsIgnoreCase(effMode) && !effMode.isEmpty()
+                && !runningListTruncated(gtRunning)
                 && !runningNamesMode(gtRunning, effMode)) {
             plan.append("drifted latch: ").append(effMode)
                 .append(" reads active but its switch routine is not running — ")
@@ -176,12 +180,45 @@ public final class Reconciler {
         return finish(ctx, v);
     }
 
-    static boolean runningNamesMode(String running, String mode) {
-        if (running == null || running.isEmpty()) return false;
+    public static boolean runningNamesMode(String running, String mode) {
+        if (running == null || running.isEmpty() || mode == null) return false;
         String low = running.toLowerCase();
         String m = mode.toLowerCase();
-        return low.contains(m) || low.contains("switch " + m)
-                || low.contains("at " + m) || low.contains(m + " mode");
+        if (low.contains(m) || low.contains("switch " + m)
+                || low.contains("at " + m) || low.contains(m + " mode")) {
+            return true;
+        }
+        // Mode aliases whose linked switch routine names the mode
+        // differently (v1.47.0): Morning's switch routine is linked as
+        // "Turn on Wake-up time" — it names no "morning" at all, so the
+        // generic checks above ALWAYS missed it and Morning active was
+        // always misclassified as a drifted latch. resolveObservedMode
+        // already knew the wake-up alias; runningNamesMode now does too.
+        if ("morning".equals(m)) {
+            return low.contains("wake-up") || low.contains("wake up");
+        }
+        return false;
+    }
+
+    /** Pure: is the running list truncated? Samsung renders a long
+     *  running list as "A, B, or N others" — every routine past the
+     *  named ones is invisible, so a routine's ABSENCE from a
+     *  truncated list proves nothing (v1.47.0). Detects the
+     *  ", or N other(s)" tail. */
+    public static boolean runningListTruncated(String running) {
+        if (running == null || running.isEmpty()) return false;
+        String low = running.toLowerCase();
+        // ", or 4 others" / ", or 1 other"
+        int idx = low.lastIndexOf(", or ");
+        if (idx < 0) return false;
+        String tail = low.substring(idx + 5).trim();
+        // tail must be "<digits> other" or "<digits> others"
+        int sp = tail.indexOf(' ');
+        if (sp <= 0) return false;
+        String num = tail.substring(0, sp);
+        String word = tail.substring(sp + 1).trim();
+        if (!num.chars().allMatch(Character::isDigit)) return false;
+        return word.equals("other") || word.equals("others");
     }
 
     private static Verdict finish(Context ctx, Verdict v) {

@@ -80,6 +80,16 @@ public final class Actuation {
         return attempts >= RECOVERY_MAX;
     }
 
+    /** Pure (v1.47.0): does a verify cycle count? Only when the
+     *  ground truth under evaluation is NEWER than the ground truth
+     *  stored at fire time. Before this rule, every tick counted a
+     *  cycle even when gtAt had not advanced — fires resolved
+     *  not_engaged ~4 s after firing, judged against the SAME
+     *  pre-fire dump (seq 279/280, 2026-12-05). */
+    public static boolean verifyCounts(long gtAt, long fireGtAt) {
+        return gtAt > fireGtAt;
+    }
+
     private Actuation() {}
 
     // ---- pure planning (no Android state; gate-suite tested) ----
@@ -131,6 +141,7 @@ public final class Actuation {
             return steps;
         }
         if (effMode != null && !effMode.isEmpty() && !"none".equalsIgnoreCase(effMode)
+                && !Reconciler.runningListTruncated(gtRunning)
                 && !Reconciler.runningNamesMode(gtRunning, effMode)) {
             steps.add("latch_on:" + effMode);
             steps.add("latch_off:" + effMode);
@@ -175,6 +186,9 @@ public final class Actuation {
         }
         if (step.startsWith("latch_off:")) {
             String m = step.substring(10);
+            // Absence on a truncated list is inconclusive (v1.47.0):
+            // the switch may be hidden in the "N others".
+            if (Reconciler.runningListTruncated(gtRunning)) return false;
             return !Reconciler.runningNamesMode(gtRunning, m) && !m.equalsIgnoreCase(eff);
         }
         if (step.startsWith("fire:")) {
@@ -237,6 +251,27 @@ public final class Actuation {
                         RoutineFirer.linkedName(ctx,
                                 Store.get(ctx, Store.K_ACT_PENDING_KEY, "")),
                         "ground truth not fresh; verification deferred");
+                return;
+            }
+            // v1.47.0: a verify cycle only counts against a dump NEWER
+            // than the one stored at fire time. The same pre-fire dump
+            // re-evaluated every tick resolved every fire not_engaged
+            // within seconds (seq 279/280). No advance -> awaiting,
+            // cycle counter untouched, no verdict on stale evidence.
+            long fireGtAt = Store.getLong(ctx, Store.K_ACT_PENDING_GT_AT, 0);
+            if (fireGtAt == 0) {
+                // Pending state written before v1.47.0: fall back to
+                // the last-fire record's stored ground-truth time.
+                fireGtAt = Store.getLong(ctx, Store.K_ACT_LF_GT_AT, 0);
+            }
+            if (!verifyCounts(gtAt, fireGtAt)) {
+                decision(ctx, now, seq, desired, effMode, verdict,
+                        "awaiting_verify", pendingStep, targetOfStep(pendingStep),
+                        RoutineFirer.linkedName(ctx,
+                                Store.get(ctx, Store.K_ACT_PENDING_KEY, "")),
+                        "ground truth has not advanced past the fire"
+                                + " (gt_at=" + gtAt + ", fire_gt_at=" + fireGtAt
+                                + "); verify cycle not counted");
                 return;
             }
             if (stepEffectObserved(pendingStep, effMode, gtRunning)) {
@@ -425,6 +460,7 @@ public final class Actuation {
         Store.put(ctx, Store.K_ACT_PENDING_SEQ, seq);
         Store.put(ctx, Store.K_ACT_PENDING_DESIRED, desired);
         Store.put(ctx, Store.K_ACT_PENDING_AT, now);
+        Store.put(ctx, Store.K_ACT_PENDING_GT_AT, gtAt);
         Store.put(ctx, Store.K_ACT_PENDING_CYCLES, 0);
         setLastFire(ctx, seq, desired, step, target, routineName, now, gtAt,
                 "fired", 0);
@@ -478,6 +514,7 @@ public final class Actuation {
         Store.put(ctx, Store.K_ACT_PENDING_STEP, "");
         Store.put(ctx, Store.K_ACT_PENDING_KEY, "");
         Store.put(ctx, Store.K_ACT_PENDING_CYCLES, 0);
+        Store.put(ctx, Store.K_ACT_PENDING_GT_AT, 0);
     }
 
     private static void blockPlan(Context ctx, long seq, String sig, String reason) {

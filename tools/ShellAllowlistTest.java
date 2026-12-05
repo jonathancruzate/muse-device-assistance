@@ -1169,6 +1169,68 @@ public class ShellAllowlistTest {
     expect(Actuation.recoveryExhausted(3) && !Actuation.recoveryExhausted(2),
             "v1.46 recovery: exhausted only at the cap");
 
+    // ---- v1.47.0: Morning alias, truncated list, stale-gt verify ----
+    // (1) Morning's linked switch routine is "Turn on Wake-up time":
+    // runningNamesMode must know the wake-up alias (it did not, so
+    // Morning active was ALWAYS a false drifted latch, seq 280).
+    expect(Reconciler.runningNamesMode("Turn on Wake-up time", "Morning"),
+            "v1.47 alias: Turn on Wake-up time names Morning");
+    expect(Reconciler.runningNamesMode("Streaming video being played, Turn on Wake-up time", "Morning"),
+            "v1.47 alias: wake-up in a list names Morning");
+    expect(!Reconciler.runningNamesMode("At Home", "Morning"),
+            "v1.47 alias: At Home does not name Morning");
+    expect(Actuation.planSteps("home", "Morning", "Turn on Wake-up time")
+                    .equals(List.of("fire:home")),
+            "v1.47 plan: Morning with wake-up running -> no latch steps, [fire:home]");
+    expect(Actuation.stepEffectObserved("latch_on:Morning", "Morning", "Turn on Wake-up time"),
+            "v1.47 effect: latch_on:Morning observed when wake-up runs");
+    // (2) A truncated running list ("A, B, or N others") cannot prove
+    // a switch routine is absent: NO latch steps, plan is the target
+    // fire alone (the seq 280 running list was exactly this shape).
+    expect(Reconciler.runningListTruncated(
+            "Streaming video being played, Bright video brightness, or 4 others"),
+            "v1.47 trunc: ', or 4 others' is truncated");
+    expect(Reconciler.runningListTruncated("At Home, Switch Away mode, or 1 other"),
+            "v1.47 trunc: ', or 1 other' is truncated");
+    expect(!Reconciler.runningListTruncated("At Home, Switch Sleep mode"),
+            "v1.47 trunc: plain comma list is not truncated");
+    expect(!Reconciler.runningListTruncated("Switch Sleep mode"),
+            "v1.47 trunc: single routine is not truncated");
+    expect(!Reconciler.runningListTruncated(""),
+            "v1.47 trunc: empty list is not truncated");
+    expect(!Reconciler.runningListTruncated(null),
+            "v1.47 trunc: null list is not truncated");
+    expect(Actuation.planSteps("home", "Morning",
+            "Streaming video being played, Bright video brightness, or 4 others")
+                    .equals(List.of("fire:home")),
+            "v1.47 plan: truncated list + Morning active -> NO latch steps, [fire:home]");
+    expect(Actuation.planSteps("home", "Sleep",
+            "Streaming video being played, Bright video brightness, or 4 others")
+                    .equals(List.of("fire:home")),
+            "v1.47 plan: truncated list + Sleep active -> NO latch steps, [fire:home]");
+    expect(!Actuation.stepEffectObserved("latch_off:Sleep", "None",
+            "Streaming video being played, Bright video brightness, or 4 others"),
+            "v1.47 effect: latch_off NOT observed on a truncated list");
+    // (3) Regression guard: a NON-truncated list with a mode active
+    // and its switch genuinely absent still produces latch steps.
+    expect(Actuation.planSteps("home", "Morning",
+            "Streaming video being played, Bright video brightness")
+                    .equals(List.of("latch_on:Morning", "latch_off:Morning", "fire:home")),
+            "v1.47 plan: non-truncated, Morning switch absent -> latch steps still produced");
+    expect(Actuation.planSteps("home", "Sleep", "")
+                    .equals(List.of("latch_on:Sleep", "latch_off:Sleep", "fire:home")),
+            "v1.47 plan: empty list, Sleep switch absent -> latch steps still produced");
+    // (4) Stale-gt verify rule: a cycle counts only when gtAt has
+    // advanced past the ground truth stored at fire time.
+    expect(!Actuation.verifyCounts(1000L, 1000L),
+            "v1.47 verify: same gt as fire time does NOT count");
+    expect(!Actuation.verifyCounts(999L, 1000L),
+            "v1.47 verify: older gt does NOT count");
+    expect(Actuation.verifyCounts(1001L, 1000L),
+            "v1.47 verify: newer gt counts");
+    expect(Actuation.verifyCounts(1000L, 0L),
+            "v1.47 verify: any gt counts when no fire gt was stored");
+
     System.out.println(fails==0?"ALL_PASS":"FAILURES:"+fails);
   }
 }
