@@ -38,6 +38,19 @@ public final class Store {
     public static final String K_GT_RAW = "gt_raw";           // raw dump fields, joined
     public static final String K_GT_AT = "gt_at";             // epoch ms of last parsed dump
     public static final String K_GT_PARSE_OK = "gt_parse_ok";
+    // Census ground truth (v1.48.0): the primary source is the
+    // per-routine notification census + Settings.Global mode; the
+    // dump is fallback/shadow. See docs/census-inventory-2026-12-05.md.
+    public static final String K_GT_SOURCE = "gt_source";           // census|dump|""
+    public static final String K_CENSUS_MODE = "census_mode";       // Settings.Global mode name or "None"
+    public static final String K_CENSUS_RUNNING = "census_running"; // complete comma-joined running list
+    public static final String K_CENSUS_AT = "census_at";           // epoch ms of last census rebuild
+    public static final String K_CENSUS_LIVE = "census_live";       // listener connected (census is event-live)
+    public static final String K_DUMP_MODE = "dump_mode";           // last parsed dump, kept for shadow/fallback
+    public static final String K_DUMP_RUNNING = "dump_running";
+    public static final String K_DUMP_AT = "dump_at";
+    public static final String K_GT_SHADOW = "gt_shadow";           // last census-vs-dump comparison text
+    public static final String K_GT_SHADOW_AT = "gt_shadow_at";
 
     // Desired state (from the Relay)
     public static final String K_DESIRED_MODE = "desired_mode"; // house mode: home|night|morning|away

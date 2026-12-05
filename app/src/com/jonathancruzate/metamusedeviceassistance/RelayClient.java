@@ -144,6 +144,11 @@ public final class RelayClient {
                 observed.put("running", Store.get(ctx, Store.K_GT_RUNNING, ""));
                 observed.put("at", Store.getLong(ctx, Store.K_GT_AT, 0));
                 observed.put("parse_ok", Store.getBool(ctx, Store.K_GT_PARSE_OK, false));
+                // v1.48: which ground-truth source produced this
+                // (census|dump) + the last census-vs-dump shadow
+                // comparison, so parity is visible server-side.
+                observed.put("source", Store.get(ctx, Store.K_GT_SOURCE, ""));
+                observed.put("shadow", Store.get(ctx, Store.K_GT_SHADOW, ""));
             }
             body.put("observed", observed);
 

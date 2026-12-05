@@ -2,6 +2,7 @@ import com.jonathancruzate.metamusedeviceassistance.ShellAllowlist;
 import com.jonathancruzate.metamusedeviceassistance.Actuation;
 import com.jonathancruzate.metamusedeviceassistance.DumpParser;
 import com.jonathancruzate.metamusedeviceassistance.Reconciler;
+import com.jonathancruzate.metamusedeviceassistance.CensusParser;
 import java.util.*;
 public class ShellAllowlistTest {
   static int fails=0;
@@ -1230,6 +1231,105 @@ public class ShellAllowlistTest {
             "v1.47 verify: newer gt counts");
     expect(Actuation.verifyCounts(1000L, 0L),
             "v1.47 verify: any gt counts when no fire gt was stored");
+
+    // ---- v1.48.0: census ground truth (CensusParser, pure) ----
+    // The live Fold8 inventory (docs/census-inventory-2026-12-05.md):
+    // one ongoing notification per running routine on
+    // routine_channel_id, titles "<name> running"; the dump rides
+    // routine_channel_id_customized and must never be a census entry.
+    CensusParser.Notif nHome = new CensusParser.Notif(
+            "routine_channel_id", "Switch Home mode running", true, false);
+    CensusParser.Notif nSleep = new CensusParser.Notif(
+            "routine_channel_id", "Switch Sleep mode running", true, false);
+    CensusParser.Notif nSummary = new CensusParser.Notif(
+            "routine_channel_id", "Streaming video being played and 4 others running", true, true);
+    CensusParser.Notif nDump = new CensusParser.Notif(
+            "routine_channel_id_customized", "Device Status", false, false);
+    expect(CensusParser.isCensusEntry(nHome),
+            "v1.48 census: ongoing routine-channel switch is a census entry");
+    expect(!CensusParser.isCensusEntry(nSummary),
+            "v1.48 census: group summary is NOT a census entry (no double count)");
+    expect(!CensusParser.isCensusEntry(nDump),
+            "v1.48 census: the dump (customized channel) is NOT a census entry");
+    expect(!CensusParser.isCensusEntry(new CensusParser.Notif(
+            "routine_channel_id", "Switch Home mode running", false, false)),
+            "v1.48 census: non-ongoing notification is NOT a census entry");
+    expect(!CensusParser.isCensusEntry(new CensusParser.Notif(
+            "routine_channel_id", "Some alert", true, false)),
+            "v1.48 census: title without ' running' is NOT a census entry");
+    expect("Switch Home mode".equals(CensusParser.routineName("Switch Home mode running")),
+            "v1.48 census: routineName strips the ' running' suffix");
+    expect(CensusParser.routineName("Device Status") == null,
+            "v1.48 census: routineName null for non-running titles");
+    // The full inventory set: 5 individuals + summary + dump ->
+    // exactly the 5 running routines, in shade order, deduped.
+    List<CensusParser.Notif> shade = List.of(
+            nSummary,
+            new CensusParser.Notif("routine_channel_id", "Streaming video being played running", true, false),
+            nHome,
+            new CensusParser.Notif("routine_channel_id", "Bright video brightness running", true, false),
+            nSleep,
+            new CensusParser.Notif("routine_channel_id", "Performance profile running", true, false),
+            nHome,
+            nDump);
+    expect(CensusParser.runningNames(shade).equals(List.of(
+            "Streaming video being played", "Switch Home mode", "Bright video brightness",
+            "Switch Sleep mode", "Performance profile")),
+            "v1.48 census: full shade -> the complete 5-routine list, deduped, no summary/dump");
+    String censusRunning = CensusParser.joinRunning(CensusParser.runningNames(shade));
+    expect(!Reconciler.runningListTruncated(censusRunning),
+            "v1.48 census: joined census list is never truncated (no 'or N others')");
+    expect(Reconciler.runningNamesMode(censusRunning, "Home")
+            && Reconciler.runningNamesMode(censusRunning, "Sleep"),
+            "v1.48 census: concurrent switches both visible (Home and Sleep run together)");
+    // Single routine census.
+    expect(CensusParser.runningNames(List.of(nSleep)).equals(List.of("Switch Sleep mode")),
+            "v1.48 census: single routine -> single-name list");
+    // Away latch: present in the census, never resolves a mode.
+    String awayCensus = CensusParser.joinRunning(CensusParser.runningNames(List.of(
+            new CensusParser.Notif("routine_channel_id", "Switch Away mode running", true, false))));
+    expect(Actuation.awayLatched(awayCensus),
+            "v1.48 census: Switch Away in census -> awayLatched true");
+    expect("None".equals(Reconciler.resolveObservedMode("None", awayCensus)),
+            "v1.48 census: Away latch alone resolves NO mode (None)");
+    // Mode from Settings.Global: the scalar the census mode is.
+    expect("Home".equals(CensusParser.modeFromSettings("Home", true)),
+            "v1.48 census: settings Home/enabled -> Home");
+    expect("Home".equals(CensusParser.modeFromSettings("At Home", true)),
+            "v1.48 census: settings 'At Home' canonicalizes to Home");
+    expect("None".equals(CensusParser.modeFromSettings("Home", false)),
+            "v1.48 census: settings name present but mode_enabled=0 -> None");
+    expect("None".equals(CensusParser.modeFromSettings(null, true)),
+            "v1.48 census: settings name absent -> None (a reading, not a guess)");
+    expect("None".equals(CensusParser.modeFromSettings("  ", true)),
+            "v1.48 census: settings name blank -> None");
+    // Sleep: settings say Sleep, census names its switch -> the
+    // in-sync shape (night target yields no steps).
+    expect(Actuation.planSteps("night", CensusParser.modeFromSettings("Sleep", true),
+            CensusParser.joinRunning(CensusParser.runningNames(List.of(nSleep)))).isEmpty(),
+            "v1.48 census: Sleep mode + Switch Sleep in census -> in sync, no steps");
+    // Morning via Wake-up: census carries the momentary routine
+    // only while it runs; with it present, no latch steps.
+    String morningCensus = CensusParser.joinRunning(CensusParser.runningNames(List.of(
+            new CensusParser.Notif("routine_channel_id", "Turn on Wake-up time running", true, false))));
+    expect(Actuation.planSteps("home", CensusParser.modeFromSettings("Morning", true), morningCensus)
+                    .equals(List.of("fire:home")),
+            "v1.48 census: Morning + Wake-up in census -> [fire:home], no latch steps");
+    // Drifted latch, census form: Settings name Morning (the mode
+    // is really active) while the COMPLETE census has no Wake-up —
+    // a genuine drifted latch, and the latch steps are correct
+    // because the census cannot hide a running routine.
+    expect(Actuation.planSteps("home", CensusParser.modeFromSettings("Morning", true),
+            CensusParser.joinRunning(CensusParser.runningNames(List.of(nSleep))))
+                    .equals(List.of("latch_on:Morning", "latch_off:Morning", "fire:home")),
+            "v1.48 census: Morning active + complete census without Wake-up -> true drifted latch steps");
+    // Empty census: no notifications at all -> empty running list.
+    // (No census AT ALL is different — the listener publishes
+    // nothing and ground truth stays unknown; that gate is the
+    // publishPrimary Android glue, not this pure mapper.)
+    expect(CensusParser.runningNames(List.of()).isEmpty()
+            && "".equals(CensusParser.joinRunning(CensusParser.runningNames(List.of()))),
+            "v1.48 census: empty shade -> empty running list");
 
     System.out.println(fails==0?"ALL_PASS":"FAILURES:"+fails);
   }

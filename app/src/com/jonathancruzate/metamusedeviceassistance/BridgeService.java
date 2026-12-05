@@ -239,6 +239,12 @@ public class BridgeService extends Service {
                 // execute, so a slow command can never freeze this
                 // cycle's reports or push again.
             }
+            // v1.48: census ground truth — re-read the Settings
+            // mode before evaluating (the census's running list is
+            // event-driven from the listener; the mode scalar is
+            // cycle-polled). No-op on TV/Duo (no census there) and
+            // whenever the listener is not live.
+            if (!tv && !duo) GroundTruthListener.recheckSettingsMode(this);
             Reconciler.Verdict v = Reconciler.evaluate(this);
             // v1.40: live actuation — on drift, execute the plan one
             // verified step per cycle (Actuation owns the gates; it

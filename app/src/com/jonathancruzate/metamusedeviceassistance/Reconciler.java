@@ -118,13 +118,13 @@ public final class Reconciler {
         }
         if (gtAt == 0 || !parseOk) {
             v.state = "unknown";
-            v.plan = "no trustworthy ground truth yet (listener access or a fresh Device Status dump needed)";
+            v.plan = "no trustworthy ground truth yet (listener access or a fresh census needed)";
             return finish(ctx, v);
         }
         // Ground truth older than 30 minutes is stale evidence, not truth.
         if (System.currentTimeMillis() - gtAt > 30 * 60 * 1000) {
             v.state = "unknown";
-            v.plan = "ground truth is stale (>30 min); a fresh dump is needed before any verdict";
+            v.plan = "ground truth is stale (>30 min); fresh ground truth is needed before any verdict";
             return finish(ctx, v);
         }
 
@@ -174,7 +174,7 @@ public final class Reconciler {
         }
         plan.append("fire ").append(target == null ? desired : target)
             .append(" directly (matched Modes clear each other); ")
-            .append("then verify against a fresh dump");
+            .append("then verify against fresh ground truth");
         v.state = "drift";
         v.plan = plan.toString();
         return finish(ctx, v);

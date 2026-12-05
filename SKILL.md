@@ -403,17 +403,31 @@ A timeout is an API failure. When an API or connector call in this workflow time
   as executed without the report's actuation evidence — the
   `decision` and the `last_fire` outcome in the following
   reports are the only proof a step fired and verified.
-- Ground truth is read on-device from the Modes and Routines app's own
-  "Device Status" dump notifications (the same dump text the
-  server-side system already treats as ground truth). The dump is a
-  **transient** notification, not a persistent shade card, posted when
-  the status macro fires and on its own ~3–8 min cadence while the
-  phone is active. Parsing is defensive: a format change is a **loud**
-  parse failure (`PARSE_FAIL` in the log, `parse_ok=false`), never a
-  silent wrong state.
+- Ground truth (v1.48.0, census-primary): the current Mode is read
+  on-device from Settings.Global (`mode_display_name` /
+  `mode_enabled` — the system's own scalar, the same one the dump's
+  field 1 reported), and the running-routines list from the Modes
+  and Routines app's per-routine ongoing notifications (channel
+  `routine_channel_id`), rebuilt on listener connect and on every
+  Routines notification posted/removed. The census is complete by
+  construction — no truncated "A, B, or N others" — and NO routine
+  is fired to refresh it: the "Device status full" routine is
+  RETIRED as a ground-truth mechanism (Jonathan's to delete
+  on-device; the routine_fire key stays for compatibility). The
+  "Device Status" dump is still parsed when Samsung posts one,
+  stored separately, and shadow-compared against the census
+  (mode disagreements log GT_SHADOW); it is primary ONLY when the
+  census is unavailable (listener disconnected). A dump format
+  change is still a **loud** parse failure (`PARSE_FAIL`), but it
+  no longer poisons `parse_ok` while the census is live. Evidence
+  + design: `docs/census-inventory-2026-12-05.md`; record:
+  `docs/v1.48.0-census-ground-truth-2026-12-05.md`.
 - Ground truth older than **30 minutes is stale evidence** — the
-  reconciler returns `unknown` until a fresh dump lands, no matter how
-  clean the old reading looks.
+  reconciler returns `unknown` until fresh ground truth lands, no
+  matter how clean the old reading looks. While the listener is
+  live the census is event-fresh and the bridge cycle re-reads
+  the Settings mode every 60 s (10-min quiet-window
+  re-confirmation of the timestamp).
 
 ## How the bridge works (what Muse is reading)
 
