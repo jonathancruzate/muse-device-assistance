@@ -403,25 +403,30 @@ A timeout is an API failure. When an API or connector call in this workflow time
   as executed without the report's actuation evidence — the
   `decision` and the `last_fire` outcome in the following
   reports are the only proof a step fired and verified.
-- Ground truth (v1.48.0, census-primary): the current Mode is read
-  on-device from Settings.Global (`mode_display_name` /
-  `mode_enabled` — the system's own scalar, the same one the dump's
-  field 1 reported), and the running-routines list from the Modes
-  and Routines app's per-routine ongoing notifications (channel
-  `routine_channel_id`), rebuilt on listener connect and on every
-  Routines notification posted/removed. The census is complete by
-  construction — no truncated "A, B, or N others" — and NO routine
-  is fired to refresh it: the "Device status full" routine is
-  RETIRED as a ground-truth mechanism (Jonathan's to delete
-  on-device; the routine_fire key stays for compatibility). The
-  "Device Status" dump is still parsed when Samsung posts one,
-  stored separately, and shadow-compared against the census
-  (mode disagreements log GT_SHADOW); it is primary ONLY when the
-  census is unavailable (listener disconnected). A dump format
-  change is still a **loud** parse failure (`PARSE_FAIL`), but it
-  no longer poisons `parse_ok` while the census is live. Evidence
-  + design: `docs/census-inventory-2026-12-05.md`; record:
-  `docs/v1.48.0-census-ground-truth-2026-12-05.md`.
+- Ground truth (v1.48.0 census; SOLE source since v1.49.0):
+  the current Mode is read on-device from Settings.Global
+  (`mode_display_name` / `mode_enabled` — the system's own
+  scalar), and the running-routines list from the Modes and
+  Routines app's per-routine ongoing notifications (channel
+  `routine_channel_id`), rebuilt on listener connect and on
+  every Routines notification posted/removed. The census is
+  complete by construction — no truncated "A, B, or N others" —
+  and NO routine is fired to refresh it. v1.49.0 (Jonathan's
+  order, 2026-12-05) removed the Device Status dump path
+  ENTIRELY: DumpParser is deleted, the `status_full`
+  RoutineFirer key + allowlist entry are gone (a routine_fire
+  status_full attempt is refused typed, `refused: needs
+  <routine-key>` — live-proven on the Fold8), the dump Store
+  keys and the census-vs-dump shadow machinery are deleted,
+  and reports carry `observed.source` = "census" with no shadow
+  field. There is no fallback: census unavailable = verdict
+  unknown (fail-closed). The HA automation that fired
+  status_full every 10 min (fold_8_mode_sync_ground_truth_refresh)
+  was removed the same day. Jonathan's on-device "Device status
+  full" Samsung routine is his to delete; the app never touches
+  it. Evidence + design: `docs/census-inventory-2026-12-05.md`;
+  records: `docs/v1.48.0-census-ground-truth-2026-12-05.md`,
+  `docs/v1.49.0-status-full-removed-2026-12-05.md`.
 - Ground truth older than **30 minutes is stale evidence** — the
   reconciler returns `unknown` until fresh ground truth lands, no
   matter how clean the old reading looks. While the listener is

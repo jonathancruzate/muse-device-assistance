@@ -1,6 +1,6 @@
 import com.jonathancruzate.metamusedeviceassistance.ShellAllowlist;
 import com.jonathancruzate.metamusedeviceassistance.Actuation;
-import com.jonathancruzate.metamusedeviceassistance.DumpParser;
+import com.jonathancruzate.metamusedeviceassistance.RoutineFirer;
 import com.jonathancruzate.metamusedeviceassistance.Reconciler;
 import com.jonathancruzate.metamusedeviceassistance.CensusParser;
 import java.util.*;
@@ -97,11 +97,17 @@ public class ShellAllowlistTest {
     // ---- v1.35 routine_fire + sound_set gates ----
     expect(ShellAllowlist.isNativeTemplate("routine_fire"), "routine_fire is native template");
     expect(ShellAllowlist.isNativeTemplate("sound_set"), "sound_set is native template");
-    for (String k : new String[]{"sleep","home","away","morning","theater","driving","exercise","work","relax","before_bed","commute_home","commute_work","meeting","power_standard","power_max","status_full"}) {
+    for (String k : new String[]{"sleep","home","away","morning","theater","driving","exercise","work","relax","before_bed","commute_home","commute_work","meeting","power_standard","power_max"}) {
         ShellAllowlist.NativeGate rg = ShellAllowlist.checkNative("routine_fire", List.of(k));
         expect(rg.allowed && "routine_fire".equals(rg.op) && k.equals(rg.arg), "routine_fire " + k + " allowed");
     }
     expect(!ShellAllowlist.checkNative("routine_fire", List.of("night")).allowed, "routine_fire legacy night key refused");
+    // v1.49.0: status_full removed entirely — the allowlist refuses
+    // it and the RoutineFirer registry no longer knows the key, so a
+    // fire attempt fails typed (unknown_key), never fires.
+    expect(!ShellAllowlist.checkNative("routine_fire", List.of("status_full")).allowed, "v1.49 gate: routine_fire status_full refused");
+    expect(!RoutineFirer.isKey("status_full"), "v1.49 registry: status_full is not a RoutineFirer key");
+    expect(RoutineFirer.isKey("home") && RoutineFirer.isKey("power_max"), "v1.49 registry: remaining keys still registered");
     expect(!ShellAllowlist.checkNative("routine_fire", List.of("bogus")).allowed, "routine_fire bogus key refused");
     expect(!ShellAllowlist.checkNative("routine_fire", List.of()).allowed, "routine_fire no-arg refused");
     expect(!ShellAllowlist.checkNative("routine_fire", List.of("sleep", "home")).allowed, "routine_fire two-arg refused");
@@ -1077,80 +1083,36 @@ public class ShellAllowlistTest {
     expect(!ShellAllowlist.checkNative("pill_clear", List.of("x")).allowed,
             "v1.45 gate: pill_clear arg refused");
 
-    // ---- v1.46.0: DumpParser single-routine running list ----
-    // Exactly one routine running renders as its bare name (no
-    // comma). Every house-mode single state must parse running != ""
-    // (the pre-fix comma-only rule returned "" for all of these).
-    expect("Switch Away mode".equals(DumpParser.parse(
-            "Home | Switch Away mode | December 4, 2026 | 10:04 PM").running),
-            "v1.46 parser: lone Switch Away mode is the running list");
-    expect("Switch Home mode".equals(DumpParser.parse(
-            "None | Switch Home mode | December 4, 2026 | 10:04 PM").running),
-            "v1.46 parser: lone Switch Home mode is the running list");
-    expect("Switch Sleep mode".equals(DumpParser.parse(
-            "None | Switch Sleep mode | December 4, 2026 | 10:04 PM").running),
-            "v1.46 parser: lone Switch Sleep mode is the running list");
-    expect("Turn on Wake-up time".equals(DumpParser.parse(
-            "None | Turn on Wake-up time | December 4, 2026 | 7:00 AM").running),
-            "v1.46 parser: lone Turn on Wake-up time is the running list");
-    expect("At Home".equals(DumpParser.parse(
-            "None | At Home | December 4, 2026 | 10:04 PM").running),
-            "v1.46 parser: lone At Home is the running list");
-    expect(DumpParser.parse(
-            "Home | Switch Away mode | December 4, 2026 | 10:04 PM").parseOk,
-            "v1.46 parser: single-routine dump still parse_ok");
-    // Multi-routine renderings keep working.
-    expect("At Home, Switch Away mode, or 1 other".equals(DumpParser.parse(
-            "Home | At Home, Switch Away mode, or 1 other | December 4, 2026").running),
-            "v1.46 parser: canonical X, Y, or N others still parses");
-    expect("At Home, Switch Away mode".equals(DumpParser.parse(
-            "Home | At Home, Switch Away mode | December 4, 2026").running),
-            "v1.46 parser: comma list still parses");
-    // Negative cases: other dump field types are never the list.
-    expect("".equals(DumpParser.parse(
-            "Home | December 4, 2026 | 10:04 PM | 85%").running),
-            "v1.46 parser: date/time/percent fields are not a running list");
-    expect("".equals(DumpParser.parse(
-            "Home | 85% | On | Charging").running),
-            "v1.46 parser: percent/on/charging fields are not a running list");
-    expect("".equals(DumpParser.parse(
-            "Home | Off | 12/04/2026 | 10:04 PM").running),
-            "v1.46 parser: off/numeric-date/time fields are not a running list");
-    expect("".equals(DumpParser.parse(
-            "Home | Home | December 4, 2026 | 10:04 PM").running),
-            "v1.46 parser: bare mode name is not a running list");
-    expect("".equals(DumpParser.parse(
-            "None | None | December 4, 2026 | 10:04 PM").running),
-            "v1.46 parser: no routines running parses empty");
-    // Reconciler-level consequences of the single-routine states.
-    expect(Actuation.awayLatched(DumpParser.parse(
-            "Home | Switch Away mode | December 4, 2026").running),
-            "v1.46 reconciler: lone Switch Away -> awayLatched true");
-    expect(!Actuation.awayLatched(DumpParser.parse(
-            "Home | At Home | December 4, 2026").running),
-            "v1.46 reconciler: lone At Home -> awayLatched false");
-    expect("Home".equals(Reconciler.resolveObservedMode("None",
-            DumpParser.parse("None | At Home | December 4, 2026").running)),
-            "v1.46 reconciler: lone At Home resolves Home");
-    expect("Home".equals(Reconciler.resolveObservedMode("None",
-            DumpParser.parse("None | Switch Home mode | December 4, 2026").running)),
-            "v1.46 reconciler: lone Switch Home mode resolves Home");
-    expect("Sleep".equals(Reconciler.resolveObservedMode("None",
-            DumpParser.parse("None | Switch Sleep mode | December 4, 2026").running)),
-            "v1.46 reconciler: lone Switch Sleep mode resolves Sleep");
-    expect("Morning".equals(Reconciler.resolveObservedMode("None",
-            DumpParser.parse("None | Turn on Wake-up time | December 4, 2026").running)),
-            "v1.46 reconciler: lone Turn on Wake-up time resolves Morning");
+    // ---- v1.46.0 -> v1.49.0: single-routine running states ----
+    // The v1.46 DumpParser cases were removed with DumpParser
+    // itself in v1.49.0 (the dump path is gone; census is the sole
+    // ground truth). The reconciler-level consequences of the
+    // single-routine states are kept, fed the literal running
+    // strings the census now produces for those states.
+    expect(Actuation.awayLatched("Switch Away mode"),
+            "v1.49 reconciler: lone Switch Away -> awayLatched true");
+    expect(!Actuation.awayLatched("At Home"),
+            "v1.49 reconciler: lone At Home -> awayLatched false");
+    expect("Home".equals(Reconciler.resolveObservedMode("None", "At Home")),
+            "v1.49 reconciler: lone At Home resolves Home");
+    expect("Home".equals(Reconciler.resolveObservedMode("None", "Switch Home mode")),
+            "v1.49 reconciler: lone Switch Home mode resolves Home");
+    expect("Sleep".equals(Reconciler.resolveObservedMode("None", "Switch Sleep mode")),
+            "v1.49 reconciler: lone Switch Sleep mode resolves Sleep");
+    expect("Morning".equals(Reconciler.resolveObservedMode("None", "Turn on Wake-up time")),
+            "v1.49 reconciler: lone Turn on Wake-up time resolves Morning");
     // The latch-aware plan the manual recovery proved: home target
     // with the Away latch latched plans away_off BEFORE fire:home.
-    expect(Actuation.planSteps("home", "Home",
-            DumpParser.parse("Home | Switch Away mode | December 4, 2026").running)
+    expect(Actuation.planSteps("home", "Home", "Switch Away mode")
                     .equals(List.of("away_off")),
-            "v1.46 plan: home + lone Away latch -> [away_off] only");
-    expect(Actuation.planSteps("home", "None",
-            DumpParser.parse("None | Switch Away mode | December 4, 2026").running)
+            "v1.49 plan: home + lone Away latch -> [away_off] only");
+    expect(Actuation.planSteps("home", "None", "Switch Away mode")
                     .equals(List.of("away_off", "fire:home")),
-            "v1.46 plan: modeless + lone Away latch -> latch clears before target");
+            "v1.49 plan: modeless + lone Away latch -> latch clears before target");
+    // No dump path exists: a dump-shaped string is just a string —
+    // nothing in the app parses it into ground truth (DumpParser
+    // is deleted; the census entry filter rejects the customized
+    // channel that carried dumps, proven in the v1.48 cases below).
 
     // ---- v1.46.0: bounded actuation recovery (pure) ----
     expect(Actuation.BLOCK_COOLDOWN_MS == 25 * 60 * 1000,

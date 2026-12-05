@@ -15,8 +15,8 @@ BT="$SDK/build-tools/35.0.0"
 ANDROID_JAR="$SDK/platforms/android-35/android.jar"
 KS="keystore/musephonebridge.keystore"
 KS_PASS_FILE="keystore/keystore-password.txt"
-VERSION_CODE=67
-VERSION_NAME="1.48.0"
+VERSION_CODE=68
+VERSION_NAME="1.49.0"
 PKG_PATH="com/jonathancruzate/metamusedeviceassistance"
 
 rm -rf build

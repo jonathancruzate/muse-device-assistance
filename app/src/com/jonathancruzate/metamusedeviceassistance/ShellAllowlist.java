@@ -64,7 +64,7 @@ public final class ShellAllowlist {
             "^(off|bass_boost|soft|dynamic|clear|treble_boost)$");
     private static final Pattern ON_OFF = Pattern.compile("^(on|off)$");
     private static final Pattern ROUTINE_KEY = Pattern.compile(
-            "^(sleep|home|away|morning|theater|driving|exercise|work|relax|before_bed|commute_home|commute_work|meeting|power_standard|power_max|status_full)$");
+            "^(sleep|home|away|morning|theater|driving|exercise|work|relax|before_bed|commute_home|commute_work|meeting|power_standard|power_max)$");
     private static final Pattern SOUND_MODE = Pattern.compile("^(sound|vibrate|mute)$");
     // v1.13 Muse Wear Installer routing validators (checkWearInstall).
     private static final Pattern WEAR_LABEL = Pattern.compile(

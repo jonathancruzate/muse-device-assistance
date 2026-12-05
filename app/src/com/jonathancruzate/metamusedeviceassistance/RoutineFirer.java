@@ -54,7 +54,6 @@ public final class RoutineFirer {
             "sleep", "home", "away", "morning", "theater", "driving",
             "exercise", "work", "relax", "before_bed", "commute_home",
             "commute_work", "meeting", "power_standard", "power_max",
-            "status_full",
     };
 
     /** Human labels for the link buttons. */
@@ -75,7 +74,6 @@ public final class RoutineFirer {
             case "meeting": return "Meeting";
             case "power_standard": return "Power: standard";
             case "power_max": return "Power: max saving";
-            case "status_full": return "Status: full dump";
             default: return key;
         }
     }
