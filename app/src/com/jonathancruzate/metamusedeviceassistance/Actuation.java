@@ -49,6 +49,18 @@ import java.util.List;
  *    failed, typed reason kept).
  *  - A completed step is never repeated for the same desired seq:
  *    progress is the persisted plan index.
+ *  - (v1.51.0) Planning and verification judge the RAW Settings mode
+ *    only: the running census lists switch routines while their Mode
+ *    is off, and resolving "observed" from census substrings certified
+ *    engagements that never happened (seq 307, 2026-12-08). The Away
+ *    latch (no raw mode) keeps its census logic.
+ *  - (v1.51.0) A fire:<mode> step that resolves not_engaged gets ONE
+ *    escalated retry inside the same seq before the plan blocks:
+ *    wake the device, run the verified unlock verb (UnlockRouter),
+ *    re-fire once. A stored-intent replay is accepted idle/locked
+ *    but the Modes side does not apply it then — every first-fire
+ *    failure on 2026-12-05/07/08 fired idle, both manual successes
+ *    were awake + unlocked. Only a failed escalation blocks.
  *
  * House mode -> RoutineFirer key: home->home, night->sleep,
  * morning->morning, away->away (the Switch Away latch fire).
@@ -229,7 +241,13 @@ public final class Actuation {
         long gtAt = Store.getLong(ctx, Store.K_GT_AT, 0);
         boolean parseOk = Store.getBool(ctx, Store.K_GT_PARSE_OK, false);
         boolean gtFresh = parseOk && gtAt != 0 && (now - gtAt) <= GT_FRESH_MS;
-        String effMode = Reconciler.resolveObservedMode(gtMode, gtRunning);
+        // v1.51.0: planning and verification judge the RAW Settings
+        // mode only (Reconciler.rawObservedMode). effMode keeps its
+        // name (the gate suite pins these signatures) but is now the
+        // raw mode: "" when no Mode is engaged. The running-list
+        // resolution previously fed here certified engagements from
+        // census substrings while the Mode was off (seq 307).
+        String effMode = Reconciler.rawObservedMode(gtMode);
 
         // 1) A fired step awaiting verification owns this cycle:
         //    verification is the cycle's one action.
@@ -287,10 +305,68 @@ public final class Actuation {
                 int cycles = (int) Store.getLong(ctx, Store.K_ACT_PENDING_CYCLES, 0) + 1;
                 Store.put(ctx, Store.K_ACT_PENDING_CYCLES, cycles);
                 if (cycles >= VERIFY_CYCLES_MAX) {
+                    // v1.51.0 escalated retry: a fire:<mode> step whose
+                    // target is a real Samsung Mode gets ONE wake +
+                    // verified-unlock re-fire inside the same seq
+                    // before the plan blocks. Root cause (proven
+                    // 2026-12-08): a stored-intent replay is accepted
+                    // while the phone is idle/locked but the Modes
+                    // side does not apply it; every first-fire failure
+                    // (Dec 5, Dec 7, twice Dec 8) fired idle, and both
+                    // manual successes came with the phone awake and
+                    // unlocked. The old shape blocked the plan for the
+                    // 25 min cooldown and stranded the mode. The
+                    // unlock verb verifies its end state (interactive
+                    // + keyguard dismissed) and never touches
+                    // credentials; a secure lock fails typed and the
+                    // plan blocks as before, with the reason extended.
+                    String escNote = "";
+                    String pKey = Store.get(ctx, Store.K_ACT_PENDING_KEY, "");
+                    boolean alreadyEscalated =
+                            Store.getBool(ctx, Store.K_ACT_PENDING_ESCALATED, false);
+                    String fireHouse = pendingStep.startsWith("fire:")
+                            ? pendingStep.substring(5) : "";
+                    boolean realModeFire = !fireHouse.isEmpty()
+                            && Reconciler.samsungModeFor(fireHouse) != null
+                            && !pKey.isEmpty();
+                    if (realModeFire && !alreadyEscalated) {
+                        Store.put(ctx, Store.K_ACT_PENDING_ESCALATED, true);
+                        LoopbackAdb.Result un = UnlockRouter.execute(ctx);
+                        if (un.ok) {
+                            String reErr = RoutineFirer.fire(ctx, pKey);
+                            if (reErr == null) {
+                                Store.put(ctx, Store.K_ACT_PENDING_CYCLES, 0);
+                                Store.put(ctx, Store.K_ACT_PENDING_GT_AT, gtAt);
+                                Store.put(ctx, Store.K_ACT_PENDING_AT, now);
+                                String rName = RoutineFirer.linkedName(ctx, pKey);
+                                setLastFire(ctx, seq, desired, pendingStep,
+                                        targetOfStep(pendingStep), rName,
+                                        now, gtAt, "fired", 0);
+                                recordHistory(ctx, now, seq, desired,
+                                        "escalated_refire", pendingStep,
+                                        targetOfStep(pendingStep),
+                                        "unlock verified; re-fired once in the same seq");
+                                decision(ctx, now, seq, desired, effMode, verdict,
+                                        "escalated_refire", pendingStep,
+                                        targetOfStep(pendingStep), rName,
+                                        "first fire did not engage (idle/locked); "
+                                                + "woke + verified unlock, re-fired once");
+                                BridgeLog.log(ctx, "ACTUATION",
+                                        "escalated re-fire: " + pendingStep
+                                                + " after verified unlock (desired "
+                                                + desired + " seq " + seq + ")");
+                                return;
+                            }
+                            escNote = "; escalated re-fire failed: " + reErr;
+                        } else {
+                            escNote = "; escalation unlock failed: "
+                                    + (un.error != null ? un.error : "not unlocked");
+                        }
+                    }
                     completeFire(ctx, "not_engaged", now);
                     String reason = "not_engaged: step " + pendingStep
                             + " fired but its effect was not observed within "
-                            + VERIFY_CYCLES_MAX + " verify cycles";
+                            + VERIFY_CYCLES_MAX + " verify cycles" + escNote;
                     blockPlan(ctx, seq, storedPlanSig(ctx), reason);
                     clearPending(ctx);
                     decision(ctx, now, seq, desired, effMode, verdict, "blocked",
@@ -462,6 +538,7 @@ public final class Actuation {
         Store.put(ctx, Store.K_ACT_PENDING_AT, now);
         Store.put(ctx, Store.K_ACT_PENDING_GT_AT, gtAt);
         Store.put(ctx, Store.K_ACT_PENDING_CYCLES, 0);
+        Store.put(ctx, Store.K_ACT_PENDING_ESCALATED, false);
         setLastFire(ctx, seq, desired, step, target, routineName, now, gtAt,
                 "fired", 0);
         decision(ctx, now, seq, desired, effMode, verdict, "fired",
@@ -515,6 +592,7 @@ public final class Actuation {
         Store.put(ctx, Store.K_ACT_PENDING_KEY, "");
         Store.put(ctx, Store.K_ACT_PENDING_CYCLES, 0);
         Store.put(ctx, Store.K_ACT_PENDING_GT_AT, 0);
+        Store.put(ctx, Store.K_ACT_PENDING_ESCALATED, false);
     }
 
     private static void blockPlan(Context ctx, long seq, String sig, String reason) {

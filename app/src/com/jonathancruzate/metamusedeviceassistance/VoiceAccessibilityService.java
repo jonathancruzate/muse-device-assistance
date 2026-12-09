@@ -963,10 +963,27 @@ public class VoiceAccessibilityService extends AccessibilityService {
     private boolean bridgeLaunchedApp = false;
     /** Consecutive CONNECTED polls for the v1.17 sustained gate. */
     private int holdConnectedStreak = 0;
+    /** v1.51.1 send-phase state (the Send-tap fix): the
+     *  foreground-first step runs once per send phase, each send
+     *  failure mode is BridgeLog'd once per phase (a 250 ms retry
+     *  loop must not spam the log into uselessness), and a
+     *  dispatched gesture tap carries its dispatch time so the
+     *  next attempt can judge its verdict from the composer.
+     *  Reset in kickBridgeHunt: one hunt = one send phase. */
+    private boolean sendForegroundEnsured = false;
+    private boolean sendNodeMissLogged = false;
+    private boolean sendClickRefusedLogged = false;
+    private boolean sendBoundsMissLogged = false;
+    private long sendGestureTapAtMs = 0;
 
     /** Entry from VoiceBridge (command thread): kick the hunt on
      *  this service's main-looper handler. */
     public void kickBridgeHunt() {
+        sendForegroundEnsured = false;
+        sendNodeMissLogged = false;
+        sendClickRefusedLogged = false;
+        sendBoundsMissLogged = false;
+        sendGestureTapAtMs = 0;
         handler.post(bridgeStep);
     }
 
@@ -1040,6 +1057,7 @@ public class VoiceAccessibilityService extends AccessibilityService {
     private void onMarkerResolved() {
         VoiceState.combinedCallPending = false;
         VoiceState.holdBridgeForSessionLive = false;
+        VoiceState.bridgeTextStaged = false;
         // A plugin-requested fire ends here — flag cleared, no
         // dwell, no return (the suppression guards above already
         // kept the return from scheduling; this is the cleanup for
@@ -1110,18 +1128,27 @@ public class VoiceAccessibilityService extends AccessibilityService {
             // (measured twice, 2026-11-11 19:46 + 20:04 EST; the
             // proven speak-first at 12:10 had the prompt arrive
             // ~23 s after the start, into the live session). Poll
-            // every 500 ms; at the hold deadline, type anyway —
-            // the fallback keeps a fire from never landing.
+            // every 200 ms (v1.50.1; was 500 ms); at the hold
+            // deadline, type anyway — the fallback keeps a fire
+            // from never landing.
             if (VoiceState.holdBridgeForSessionLive) {
+                // Stage-then-send (v1.50.1): while the hold waits,
+                // stage the payload into the composer (SET_TEXT,
+                // no Send tap — nothing can deliver early). The
+                // paste overlaps the connect wait instead of
+                // serializing behind it; on release the send
+                // phase only finds Send and taps it.
+                tryStageBridgeText();
                 // v1.17: CONNECTED-only + sustained. The generic
                 // session UI (end-call button) renders on the
                 // connecting screen and released the prompt (and,
                 // through it, the return) seconds before the
                 // session was truly live. The prompt now waits for
                 // the connected marker on two consecutive polls
-                // (~1 s sustained) — prompt first, in a genuinely
-                // live session, then back (Jonathan, 2026-11-11
-                // 20:47 EST).
+                // (~400 ms sustained at the v1.50.1 200 ms poll;
+                // was ~1 s at 500 ms) — prompt first, in a
+                // genuinely live session, then back (Jonathan,
+                // 2026-11-11 20:47 EST).
                 if (observeVoiceConnected() == UI_PRESENT) {
                     holdConnectedStreak++;
                     if (holdConnectedStreak >= 2) {
@@ -1132,13 +1159,13 @@ public class VoiceAccessibilityService extends AccessibilityService {
                                 + " CONNECTED (sustained) - firing"
                                 + " the prompt now");
                     } else {
-                        handler.postDelayed(this, 500);
+                        handler.postDelayed(this, 200);
                         return;
                     }
                 } else if (System.currentTimeMillis()
                         < VoiceState.bridgeHoldDeadlineMs) {
                     holdConnectedStreak = 0;
-                    handler.postDelayed(this, 500);
+                    handler.postDelayed(this, 200);
                     return;
                 } else {
                     VoiceState.holdBridgeForSessionLive = false;
@@ -1149,9 +1176,34 @@ public class VoiceAccessibilityService extends AccessibilityService {
                             + " (fallback)");
                 }
             }
+            // FOREGROUND FIRST (v1.51.1, the Send-tap fix):
+            // a combined fire's send phase opens by making sure
+            // a Muse window is the ACTIVE window, because
+            // ACTION_CLICK on the composer Send node is refused
+            // while the voice session's window floats over the
+            // chat (diagnosis in
+            // docs/v1.51.1-send-tap-fix-2026-12-09.md). Keys off
+            // window STATE only (isActive), never geometry, so
+            // it holds at any size / fold state. Runs once per
+            // send phase; staging above stays passive and never
+            // does this. One 250 ms beat for the launch to land,
+            // then the send phase proceeds on the next step.
+            if (VoiceState.combinedCallPending && !sendForegroundEnsured) {
+                sendForegroundEnsured = true;
+                if (!auraWindowActive()) {
+                    boolean launched = launchAuraMain();
+                    BridgeLog.log(VoiceAccessibilityService.this,
+                            "VOICE", "voice_call: send phase - Muse"
+                            + " window not active; bringing it forward"
+                            + " before Send (launch=" + launched + ")");
+                    handler.postDelayed(this, 250);
+                    return;
+                }
+            }
             if (tryBridgeSend()) {
                 VoiceState.awaitingBridgeSend = false;
                 VoiceState.bridgeText = null;
+                VoiceState.bridgeTextStaged = false;
                 bridgeRunning = false;
                 bridgeAttempts = 0;
                 bridgeLaunchedApp = false;
@@ -1161,9 +1213,12 @@ public class VoiceAccessibilityService extends AccessibilityService {
                 return;
             }
             bridgeAttempts++;
-            if (bridgeAttempts >= 24) { // ~17 s of retries, then stop loud
+            if (bridgeAttempts >= 68) { // ~17 s of retries at the
+                    // v1.50.1 250 ms cadence (was 24 at 700 ms),
+                    // then stop loud
                 VoiceState.awaitingBridgeSend = false;
                 VoiceState.bridgeText = null;
+                VoiceState.bridgeTextStaged = false;
                 bridgeRunning = false;
                 bridgeAttempts = 0;
                 bridgeLaunchedApp = false;
@@ -1172,13 +1227,41 @@ public class VoiceAccessibilityService extends AccessibilityService {
                 onMarkerResolved();
                 return;
             }
-            handler.postDelayed(this, 700);
+            handler.postDelayed(this, 250);
         }
     };
 
     private boolean tryBridgeSend() {
         String text = VoiceState.bridgeText;
         if (text == null) return true; // nothing pending; treat as done
+        // Gesture-tap verdict (v1.51.1): an earlier attempt's
+        // coordinate tap may have delivered the message. The tap
+        // is asynchronous, so its verdict is read here, from the
+        // composer: if the composer no longer holds our text,
+        // the message went out. While the tap is inside its 1 s
+        // grace, wait — re-clicking or re-setting inside the
+        // grace could double-send. If the grace expires with
+        // the text still staged, the tap missed: log it and
+        // resume the normal attempts below.
+        if (sendGestureTapAtMs > 0) {
+            AccessibilityNodeInfo gRoot = auraRootAnyWindow();
+            AccessibilityNodeInfo gEd = gRoot == null
+                    ? null : findEditable(gRoot);
+            if (gEd != null && !composerHoldsText(gEd, text)) {
+                BridgeLog.log(this, "VOICE", "bridge: gesture tap"
+                        + " delivered the message (composer no"
+                        + " longer holds the payload)");
+                sendGestureTapAtMs = 0;
+                return true;
+            }
+            if (System.currentTimeMillis() - sendGestureTapAtMs < 1000) {
+                return false;
+            }
+            sendGestureTapAtMs = 0;
+            BridgeLog.log(this, "VOICE", "bridge: gesture tap did"
+                    + " NOT deliver (composer still holds the"
+                    + " payload after 1s) - resuming click attempts");
+        }
         AccessibilityNodeInfo root = auraRootAnyWindow();
         if (root == null) {
             if (!bridgeLaunchedApp) {
@@ -1190,22 +1273,213 @@ public class VoiceAccessibilityService extends AccessibilityService {
         }
         AccessibilityNodeInfo editable = findEditable(root);
         if (editable == null) return false;
+        // Stage-then-send (v1.50.1): if the payload was staged
+        // into the composer during the session-live hold and the
+        // composer still holds exactly it, this phase is only the
+        // Send tap. If the staged text was cleared or changed
+        // while the session connected, re-set it before tapping.
+        // When nothing was staged (the plain voice_bridge path,
+        // or staging never landed), this is exactly the
+        // pre-v1.50.1 combined set + send.
+        boolean staged = VoiceState.bridgeTextStaged
+                && composerHoldsText(editable, text);
+        if (!staged && !setComposerText(editable, text)) {
+            return false;
+        }
+        AccessibilityNodeInfo send = findSendButton(root);
+        if (send == null) {
+            // Distinct failure mode (v1.51.1): composer present
+            // but no Send node in the Muse window's tree. Logged
+            // once per send phase; the retry loop keeps looking.
+            if (!sendNodeMissLogged) {
+                sendNodeMissLogged = true;
+                BridgeLog.log(this, "VOICE", "bridge: SEND NODE"
+                        + " NOT FOUND (composer present, no send"
+                        + " button in the Muse window tree)");
+            }
+            return false;
+        }
+        boolean clicked = clickNode(send);
+        if (clicked) {
+            BridgeLog.log(this, "VOICE", staged
+                    ? "bridge: staged text confirmed in composer + send tapped"
+                    : "bridge: text set + send tapped");
+            return true;
+        }
+        // ACTION_CLICK refused (v1.51.1): the v1.50.1 failure —
+        // the Send node is in the tree (staging SET_TEXT worked
+        // on this same window) but its window is not the active
+        // one under the live voice session, so the platform
+        // refuses the click, silently, on every retry. Log the
+        // mode once per phase, then fall back to a coordinate
+        // tap, which does not depend on the node's window state.
+        if (!sendClickRefusedLogged) {
+            sendClickRefusedLogged = true;
+            BridgeLog.log(this, "VOICE", "bridge: ACTION_CLICK"
+                    + " REFUSED on the Send node - falling back to"
+                    + " a gesture tap on its live bounds");
+        }
+        return gestureTapSend(send);
+    }
+
+    /** Gesture-tap fallback (v1.51.1): tap the Send node's
+     *  bounds center via dispatchGesture. RESOLUTION-FREE by
+     *  construction (Jonathan's constraint, 2026-12-09): the
+     *  tap point is read from THIS node's getBoundsInScreen at
+     *  tap time, on every attempt — never hard-coded
+     *  coordinates, never a percentage of any display, never a
+     *  value tuned to one fold state. The Fold8 folds and
+     *  unfolds into two different geometries and the Duo spans
+     *  or single-panels; a bounds snapshot from an earlier
+     *  attempt can be stale after a fold or rotation, so
+     *  nothing is cached. The dispatch is asynchronous (the
+     *  bridge hunt runs on the main looper and must never block
+     *  it): a successful dispatch arms the verdict check at the
+     *  top of tryBridgeSend, which confirms delivery from the
+     *  composer on a later attempt. True is never returned
+     *  here — delivery is proven by the verdict, not assumed
+     *  from the dispatch. */
+    private boolean gestureTapSend(AccessibilityNodeInfo send) {
+        Rect bounds = new Rect();
+        send.getBoundsInScreen(bounds);
+        if (bounds.isEmpty()) {
+            if (!sendBoundsMissLogged) {
+                sendBoundsMissLogged = true;
+                BridgeLog.log(this, "VOICE", "bridge: gesture tap"
+                        + " impossible - Send node reports empty"
+                        + " screen bounds");
+            }
+            return false;
+        }
+        int cx = bounds.centerX();
+        int cy = bounds.centerY();
+        Path path = new Path();
+        path.moveTo(cx, cy);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(
+                        path, 0, 60))
+                .build();
+        boolean dispatched;
+        try {
+            dispatched = dispatchGesture(gesture,
+                    new GestureResultCallback() {
+                        @Override
+                        public void onCompleted(GestureDescription g) {
+                            BridgeLog.log(VoiceAccessibilityService.this,
+                                    "VOICE", "bridge: gesture tap"
+                                    + " stroke completed");
+                        }
+
+                        @Override
+                        public void onCancelled(GestureDescription g) {
+                            BridgeLog.log(VoiceAccessibilityService.this,
+                                    "VOICE", "bridge: gesture tap"
+                                    + " stroke CANCELLED by the platform");
+                        }
+                    }, null);
+        } catch (Exception e) {
+            BridgeLog.log(this, "VOICE", "bridge: gesture tap"
+                    + " dispatch threw "
+                    + e.getClass().getSimpleName());
+            return false;
+        }
+        if (dispatched) {
+            sendGestureTapAtMs = System.currentTimeMillis();
+            BridgeLog.log(this, "VOICE", "bridge: gesture tap"
+                    + " DISPATCHED at the Send node's live bounds"
+                    + " center (" + cx + "," + cy + ") - verdict"
+                    + " pending on the composer");
+        } else {
+            BridgeLog.log(this, "VOICE", "bridge: gesture tap"
+                    + " dispatch REFUSED by the platform");
+        }
+        return false;
+    }
+
+    /** SET_TEXT on the composer, with the focus-first retry the
+     *  bridge hunt has always used. True when the action landed. */
+    private boolean setComposerText(AccessibilityNodeInfo editable, String text) {
         Bundle args = new Bundle();
         args.putCharSequence(
                 AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
-        if (!editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-            editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-            if (!editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                return false;
+        if (editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            return true;
+        }
+        editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        return editable.performAction(
+                AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+    }
+
+    /** True when the composer's current text is exactly ours. */
+    private boolean composerHoldsText(AccessibilityNodeInfo editable, String text) {
+        try {
+            CharSequence cur = editable.getText();
+            return cur != null && text.contentEquals(cur);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /** Stage-then-send, the staging half (v1.50.1): while the
+     *  session-live hold is still waiting for CONNECTED, put the
+     *  bridge text into the Muse composer as soon as the app
+     *  root + editable are reachable — WITHOUT tapping Send, so
+     *  nothing can be delivered before the session is live. Runs
+     *  on the 200 ms hold poll cadence; a no-op once staged, and
+     *  any miss just retries on the next poll. If staging never
+     *  lands by release time, the send phase falls back to the
+     *  combined set + send in tryBridgeSend.
+     *
+     *  Two conservative sequencing choices: staging waits until
+     *  the voice-start tap hunt has landed (awaitingVoiceTap
+     *  clear), so staged text can never disturb the hunt for
+     *  Muse's voice button — the tap lands seconds before
+     *  CONNECTED in the normal flow, so staging still covers
+     *  the connect wait; and staging never launches the app —
+     *  the combined fire's own voice launch owns bringing Muse
+     *  forward, staging just waits for the window to exist. */
+    private void tryStageBridgeText() {
+        if (VoiceState.bridgeTextStaged) return;
+        if (VoiceState.awaitingVoiceTap) return;
+        String text = VoiceState.bridgeText;
+        if (text == null) return;
+        AccessibilityNodeInfo root = auraRootAnyWindow();
+        if (root == null) return;
+        AccessibilityNodeInfo editable = findEditable(root);
+        if (editable == null) return;
+        if (composerHoldsText(editable, text)) {
+            VoiceState.bridgeTextStaged = true;
+            BridgeLog.log(this, "VOICE", "voice_call: payload already"
+                    + " in the composer - marked staged");
+            return;
+        }
+        if (setComposerText(editable, text)) {
+            VoiceState.bridgeTextStaged = true;
+            BridgeLog.log(this, "VOICE", "voice_call: payload staged"
+                    + " in the composer (" + text.length() + " chars)"
+                    + " - Send waits for CONNECTED");
+        }
+    }
+
+    /** True when a Muse window is the ACTIVE window (v1.51.1).
+     *  Keys off window state only — isActive, never geometry —
+     *  so the answer is the same at any screen size, resolution,
+     *  or fold state. */
+    private boolean auraWindowActive() {
+        try {
+            List<AccessibilityWindowInfo> wins = getWindows();
+            if (wins != null) {
+                for (AccessibilityWindowInfo w : wins) {
+                    AccessibilityNodeInfo r = w.getRoot();
+                    if (r != null && r.getPackageName() != null
+                            && "com.facebook.aura".contentEquals(r.getPackageName())
+                            && w.isActive()) {
+                        return true;
+                    }
+                }
             }
-        }
-        AccessibilityNodeInfo send = findSendButton(root);
-        if (send == null) return false;
-        boolean clicked = clickNode(send);
-        if (clicked) {
-            BridgeLog.log(this, "VOICE", "bridge: text set + send tapped");
-        }
-        return clicked;
+        } catch (Exception ignored) {}
+        return false;
     }
 
     /** Muse's root node from any window (the chat may not be the

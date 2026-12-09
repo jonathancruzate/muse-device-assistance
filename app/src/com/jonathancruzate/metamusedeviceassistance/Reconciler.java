@@ -22,6 +22,11 @@ import android.content.Context;
  *    then start the target.
  *  - An ack is verified ONLY when observed state matches desired state.
  *    Anything else is drift or unknown — never a success report.
+ *  - (v1.51.0) "Observed state" for a real Mode means the RAW Settings
+ *    mode (rawObservedMode). The running-list inference in
+ *    resolveObservedMode is display-only: switch routines idle in the
+ *    census while their Mode is off, and certifying from them produced
+ *    false verified acks (2026-12-08, seq 307).
  */
 public final class Reconciler {
 
@@ -93,6 +98,26 @@ public final class Reconciler {
         return mode;
     }
 
+    /** The RAW Settings mode only, canonicalized: "" when the
+     *  Settings mode reads None/empty. Since v1.51.0 this is the
+     *  ONLY observed-mode input a verdict or a fire verification may
+     *  use for a real Samsung Mode: the switch routines sit in the
+     *  running census while their Mode is OFF (proven 2026-12-08 —
+     *  at 08:50 UTC all four switch routines were listed with the
+     *  raw mode None), so resolveObservedMode's running-list
+     *  inference certified engagements that never happened (seq 307
+     *  recorded "verified" 1.3 s after firing while the raw mode
+     *  never read Home; the phone sat modeless until a manual fire
+     *  hours later). resolveObservedMode survives for DISPLAY only
+     *  (status notification, MainActivity, the report's observed
+     *  label) — it must never certify an engagement again. The Away
+     *  latch has no raw mode and keeps its running-list logic. */
+    public static String rawObservedMode(String gtMode) {
+        String mode = canonicalMode(gtMode);
+        if (mode.isEmpty() || "none".equalsIgnoreCase(mode)) return "";
+        return mode;
+    }
+
     public static Verdict evaluate(Context ctx) {
         Verdict v = new Verdict();
         if (DeviceProfile.isTv(ctx)) {
@@ -130,7 +155,10 @@ public final class Reconciler {
 
         boolean awayLatched = gtRunning.toLowerCase().contains("switch away");
         String target = samsungModeFor(desired);
-        String effMode = resolveObservedMode(gtMode, gtRunning);
+        // v1.51.0: verdicts judge the RAW Settings mode only (see
+        // rawObservedMode). The running-list resolution previously
+        // used here certified modes that were never engaged.
+        String effMode = rawObservedMode(gtMode);
 
         if ("away".equals(desired.toLowerCase())) {
             if (awayLatched) {

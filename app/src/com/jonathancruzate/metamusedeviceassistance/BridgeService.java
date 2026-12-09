@@ -272,13 +272,24 @@ public class BridgeService extends Service {
             boolean changed = gtAt != lastReportedGtAt || !v.state.equals(lastReportedVerdict)
                     || !actSig.equals(lastReportedActSig);
             boolean heartbeatDue = System.currentTimeMillis() - lastReport > HEARTBEAT_MS;
-            if (configured && (changed || heartbeatDue)) {
+            // v1.51.0: a self-update install owes a prompt report on
+            // the restarted service's first cycles (flag set by
+            // SelfUpdateRouter's "installing" mirror, cleared on the
+            // first successful post).
+            boolean updateReportDue = Store.getBool(this, Store.K_UPDATE_REPORT_DUE, false);
+            if (configured && (changed || heartbeatDue || updateReportDue)) {
                 reportAttempted = true;
-                reportOk = RelayClient.postReport(this, changed ? "change" : "heartbeat");
+                reportOk = RelayClient.postReport(this,
+                        (changed || updateReportDue) ? "change" : "heartbeat");
                 if (reportOk) {
                     lastReportedGtAt = gtAt;
                     lastReportedVerdict = v.state;
                     lastReportedActSig = actSig;
+                    if (updateReportDue) {
+                        Store.put(this, Store.K_UPDATE_REPORT_DUE, false);
+                        BridgeLog.log(this, "SERVICE",
+                                "post-update report posted; update_report_due cleared");
+                    }
                 }
             }
             // v1.9 transport probation: within 24 h of a transport

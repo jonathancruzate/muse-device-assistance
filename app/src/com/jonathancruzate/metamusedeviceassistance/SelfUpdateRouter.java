@@ -62,6 +62,17 @@ public final class SelfUpdateRouter {
         Store.put(ctx, Store.K_UPDATE_DETAIL, detail == null ? "" : detail);
         Store.put(ctx, Store.K_UPDATE_AT, System.currentTimeMillis());
         if (fromCode >= 0) Store.put(ctx, Store.K_UPDATE_FROM, fromCode);
+        // v1.51.0: the "installing" mirror is the last write before
+        // pm kills this process. Flag that a report is owed so the
+        // post-update BridgeService start (MY_PACKAGE_REPLACED)
+        // posts a fresh report on its first cycle even when no
+        // census/verdict change coincides — the v1.50.1 install on
+        // 2026-12-08 left the fleet blind because the restarted
+        // service (once started by hand) had nothing "changed" to
+        // say and the heartbeat was 15 min out.
+        if ("installing".equals(stage)) {
+            Store.put(ctx, Store.K_UPDATE_REPORT_DUE, true);
+        }
         BridgeLog.log(ctx, "UPDATE", "stage=" + stage
                 + (detail != null && !detail.isEmpty() ? " " + detail : ""));
     }
