@@ -38,12 +38,9 @@ package throughout; the wire names above are unchanged, as are the
 prefs name, Store keys, log filename, and notification channel
 IDs.
 
-This skill ships with the app (Jonathan's standing rule, 2026-11-03:
-every APK we build carries a skill teaching Muse how to interact with
-and use it). The in-repo copy is
-`~/workspace/muse-device-assistance/SKILL.md`; the installed copy is
-`~/workspace/custom-skills/local-muse-device-assistance/SKILL.md`. They
-are the same document — update both in the same handling, always.
+This skill ships with the app (Jonathan's standing rule, 2026-11-03: every APK we build carries a skill teaching Muse how to interact with and use it).
+
+**About this copy (the two-copy relationship, reconciled 2026-12-11):** this in-repo copy is NOT the same document as the installed skill. The installed skill, `~/workspace/custom-skills/local-muse-device-assistance/SKILL.md` together with its `references/` files, is canonical for operational content (commands, lanes, guardrails, procedures), and the operational sections of this copy mirror it. This copy's distinct role is the record: it inlines the full version-by-version build and install executor history in one file (the dated version bullets under Identity, and the version-record sections from v1.9 through v1.51.2, marked as Part II below), where the installed skill carries the same records split across its `references/` files. Operational edits land in the installed skill first and are mirrored here in the same handling; never edit operational content here alone.
 
 ## API timeout / failure: fall back to the browser (Jonathan's order, 2026-12-03)
 A timeout is an API failure. When an API or connector call in this workflow times out, hangs, or fails after retries, retry the same work through the signed-in web surface in the browser, walking the lanes VM, then VPS, then PC (local-browser-lane-registry skill, rule 5), before declaring anything blocked. Per-item timeouts degrade to skips, never a crashed run.
@@ -61,7 +58,7 @@ A timeout is an API failure. When an API or connector call in this workflow time
   (APK `app/Muse-Device-Assistance-1.3.2.apk`, SHA-256
   `3b2adc07d64eb000369f316bfa6f713a376e49c357109aba842166d82ab06166`,
   rebuilt from the renamed canonical tree 2026-11-05.
-- **v1.32.0 (versionCode 47) built 2026-11-23 — standalone `unlock` verb** (record added 2026-11-28; full record: `docs/v1.32.0-standalone-unlock-2026-11-23.md`): a native template `unlock` (no args) → UnlockRouter runs the v1.19 UnlockActivity trampoline with NO voice launch pending, then polls the live end state (PowerManager.isInteractive + keyguard read-back, 16 s) and returns ok only on the verified state (`unlocked screen_on=true keyguard=false`); a secure lock times out typed and automation never touches credentials. Built at Jonathan's order after Google Home app work on the Surface Duo stalled on its lockscreen: the only unlock path before this rode the voice surface, which the Duo profile gates off. UnlockActivity records outcomes in VoiceState.lastUnlockAtMs/lastUnlockOk, and weUnlockedPhone is set only for voice-flow unlocks. Gate suite 272 PASS ALL_PASS; APK 6,286,221 bytes, SHA-256 `74c897c41f757599d8b349cb3bf7a19f8103b0b1a3fcb31f1459242e6abf0e32`, family cert. GitHub Release v1.32.0 published 2026-11-26 (asset digest verified against the build). The verb reached the Duo inside **v1.33.0** (installed 2026-11-24 via the PC ADB lane) and was live-proven on the Duo 2026-11-24 (`screen_key lock` → `unlock` ok) and re-proved 2026-11-26 (ok in 108 ms). Connector record: the Device Assistance CONNECTOR.md `unlock` entry.
+- **v1.32.0 (versionCode 47) built 2026-11-23 — standalone `unlock` verb** (record added 2026-11-28; full record: `docs/v1.32.0-standalone-unlock-2026-11-23.md`): a native template `unlock` (no args) → UnlockRouter runs the v1.19 UnlockActivity trampoline with NO voice launch pending, then polls the live end state (PowerManager.isInteractive + keyguard read-back, 16 s) and returns ok only on the verified state (`unlocked screen_on=true keyguard=false`); a secure lock times out typed and automation never touches credentials. Built at Jonathan's order after Google Home app work on the Surface Duo stalled on its lockscreen: the only unlock path before this rode the voice surface, which the Duo profile gates off. UnlockActivity records outcomes in VoiceState.lastUnlockAtMs/lastUnlockOk, and weUnlockedPhone is set only for voice-flow unlocks. Gate suite 272 PASS ALL_PASS; APK 6,286,221 bytes, SHA-256 `74c897c41f757599d8b349cb3bf7a19f8103b0b1a3fcb31f1459242e6abf0e32`, family cert. GitHub Release v1.32.0 published 2026-11-26 (asset digest verified against the build). The verb reached the Duo inside **v1.33.0** (installed 2026-11-24 via the PC ADB lane) and was live-proven on the Duo 2026-11-24 (`screen_key lock` → `unlock` ok) and re-proved 2026-11-26 (ok in 108 ms). **Live-proven on the Fold8 as well on 2026-12-05:** during the Faviola WhatsApp phone-app send attempt, `unlock` returned verified ok at 09:28 EST (screen_on=true, keyguard=false) on the Fold8's HA command lane. The Fold8's lock is therefore NOT a user blocker and never a reason to ask Jonathan to unlock or hold his own phone: fire `unlock`, verify the end state, and proceed. Connector record: the Device Assistance CONNECTOR.md `unlock` entry.
 - **v1.4.0 (versionCode 7) built 2026-11-05** — the loopback shell
   bridge (design: `docs/loopback-shell-bridge-v1.4-design-2026-11-04.md`).
   APK `app/Muse-Device-Assistance-1.4.0.apk`, SHA-256
@@ -1138,6 +1135,18 @@ long-press or the widget.
     session's reads of the file tripped the runtime's
     prompt-injection safety check). `voice_context.md` is kept
     as audit history only; do not write it for new fires.
+  * **Speak first MEANS speaking the payload (Jonathan's
+    order, 2026-12-07, after the nightly health check-in call
+    that night opened wrong):** the session's first spoken
+    words are the payload's own substance — it opens with what
+    the call is about, in the payload's own framing, and if
+    the payload carries an opening line or a script, it speaks
+    that. A meta acknowledgment that the context was read is
+    banned as an opener: the line used on 2026-12-07 ("Okay,
+    I'm here and I've checked the voice context. I'm staying
+    with you now, so what's on your mind?") wasted the
+    speak-first turn and dropped the payload's script entirely.
+    The context replaces the generic opener, never follows it.
   * **Prompt waits for CONNECTED, not for UI (v1.17):** the
     bridge hunt holds until `hatch-voice-call-connected` is
     observed on 2 consecutive polls — the generic session-UI
@@ -1250,6 +1259,48 @@ long-press or the widget.
   * The two-command decomposition (voice_mode on → wait →
     voice_bridge) remains the manual fallback when the combined
     fire itself is the thing under test.
+- **Realtime Voice standing context is now layered (applied
+  2026-12-10, Jonathan's order, from the
+  account4travian-prog/realtime-voice-context playbook):** a
+  `voice_call` session is a Muse Realtime Voice session, and
+  Realtime Voice reads exactly one standing context file,
+  `~/workspace/voice/s2s-context/context.md`, a generated digest
+  of MEMORY.md + USER.md only. That file now carries a
+  hand-maintained section after the digest (canonical copy:
+  `~/workspace/voice/s2s-context/maintained-section.md`, marker
+  "Pingwina-Maintained Section", precedence line: the section
+  wins on conflict) holding Pingwina identity and voice
+  behaviour rules, the hard rules (never send as Jonathan,
+  payment guardrails, 30-minute appointment rule, health
+  guardrails), a dated current-state snapshot, a directory
+  layer of file pointers for detail, and the canary test word
+  **zorblaxine**. Regeneration replaces the file wholesale, so
+  three repair layers keep the section in place: the systemd
+  path watcher on the s2s-context directory
+  (`voice-context-repair.path`, units canonically in
+  `~/workspace/voice/systemd/`, repair via
+  `~/workspace/voice/s2s-context/repair.sh`, verified live
+  2026-12-10 with a simulated regeneration, hash-exact restore
+  in seconds), the hourly polling hook `voice-context-stale`
+  (repairs before reporting), and the 4-hour cadence cron
+  `voice-context-cadence` (logs to `~/workspace/voice/cadence.log`,
+  reinstalls the watcher units after VM replacements).
+  Consequences for payload writing, reinforcing the direct
+  payload rules above: (1) the standing rules no longer need to
+  ride in every payload, the session already has them; keep
+  payloads to the call's own substance. (2) Payloads stay
+  self-contained: never point the session at a file to read
+  (the 2026-11-11 file-read attempt tripped the runtime
+  prompt-injection check, and protocol v2 stays retired); any
+  specific number, date, or status the session must say goes
+  in the payload itself, inside the gate caps (each arg
+  <=256 chars, joined total <=2000, no quotes, backticks,
+  backslashes, or apostrophes). (3) The canary is the standing
+  live test for this layer: ask any voice session "What is the
+  voice test word?" and the correct answer is zorblaxine; a
+  different answer means the maintained section was missing at
+  session start, so check `~/workspace/voice/repair.log` and
+  the layers above before trusting that session's context.
 - **Contextual voice-call driver — when Muse calls him
   (general rule; Jonathan's correction 2026-11-14: "not
   specific to departure — contextual need to call the user
@@ -1769,6 +1820,13 @@ channel**.
   `Actuation` + `RoutineFirer` (Phase 2 gate/firing), `Store`
   (all prefs keys), `Probe` (Phase 0), `BridgeLog` (on-device log) —
   all under `app/src/com/jonathancruzate/metamusedeviceassistance/`.
+
+
+---
+
+# Part II: Build and install records (repo-only history, inline form)
+
+The version-record sections from here through the v1.35.0 record are the executor history: what was built, gated, installed, and proven, version by version. They are records, not operating instructions; where a record states a rule that is still live, that rule also appears in the operational sections (Part I above), and the installed skill carries these same records split across its `references/` files. Operational sections resume at the Bixby Routines registry below; the v1.41 through v1.51.2 records follow the Mode mechanics addendum, and the Home Assistant fallback lane after them is operational and synced with the installed skill.
 
 ## v1.9 transport cut — status (2026-11-09, executor record)
 
@@ -2349,6 +2407,17 @@ focused editable), `screen_find_tap <label words…>` (exact
 text/content-description match, case-insensitive). Gestures run
 through `VoiceAccessibilityService.screen*Px/screenGlobal/
 screenTypeText/screenFindTap` via `dispatchGesture` + latch.
+**screen_text is SET_TEXT, never append (proven 2026-12-05, the
+Faviola fragment):** a second `screen_text` call REPLACES the
+field's whole content, and one call reliably lands only about
+92 chars (a longer joined string is cut at a word boundary).
+Typing a long message in chunks therefore silently deletes the
+earlier chunks, and the final send carries only the last chunk.
+Rule: one message = ONE `screen_text` call of at most ~90 chars;
+anything longer is split into multiple SENDS at sentence
+boundaries, each typed once and sent before the next is typed.
+Always screenshot the composer and read the full text back
+before tapping Send.
 **Coordinates are normalized 0..1000 on both axes** on every
 lane (bridge, fast queue, viewer); `ScreenGestures` scales to
 real pixels on-device. Gates: hygiene-path validators for
@@ -2433,6 +2502,27 @@ screen mid-task. Protocol, in order:
    evidence.
 3. Either way, verify by read-back (report `screen_on`, a fresh
    frame), never by assuming the last command kept it awake.
+
+**This protocol is a mandatory pre-flight for EVERY screen-driving
+or app-launch session, not a screen-sharing footnote (lesson
+2026-12-05, the Faviola WhatsApp send):** a worker skipped it,
+the phone re-locked in under a minute between the bridge's
+~60 s command cycles, and the session was wrongly reported back
+as "Jonathan needs to unlock and hold the phone himself." That
+report shape is banned. Rules: (1) raise
+`screen_off_timeout` to 1800000 BEFORE the first app_launch or
+screen command of the session and restore it at the end, even
+when the session fails; (2) a mid-session re-lock is a recovery
+step (`unlock`, verified), never a stop condition and never a
+user task; (3) if queued commands stop executing entirely, that
+is a lane defect to diagnose in the same handling (fresh DA
+report age, `shell_bridge` state, the report's `adb` block,
+command-status of the stuck commands, HA lane health), not a
+blocker to hand back; surface it as a bug with that evidence;
+(4) plan the command sequence around the ~60 s bridge cycle:
+batch intent per command, keep cadence tight, and never start a
+multi-step drive without the raised timeout in place first.
+
 
 **Build record:** versionCode 36 / 1.25.0; gate suite ALL_PASS
 incl. ~30 new screen cases; build guards green (86 app classes);
@@ -2862,6 +2952,8 @@ Full record: `docs/v1.35-routine-fire-2026-11-24.md`. The MacroDroid retirement 
 
 ---
 
+*Operational sections resume here: the Bixby Routines registry, the phone host-script procedures, the device status reads, and the mode mechanics addendum below are operational and synced with the installed skill. The v1.41 through v1.51.2 build records follow them.*
+
 ## Bixby Routines full registry — all 16 keys linked and leveraged (canonical, verified 2026-12-01)
 
 Device Assistance v1.39.0, fresh relay reports 2026-12-01T05:52Z and 06:15Z: `routine_fire.linked` names all 16 keys. Firing lane for every key: ONE explicit command, singly, never batched: `~/workspace/cloudflare-workers/mode-sync/phone-bridge-cmd.sh enqueue routine_fire <key>` (relay-only; the mode-sync Worker was retired 2026-11-29 and MacroDroid was decommissioned 2026-11-26 — never route routine actuation through either again).
@@ -2894,11 +2986,13 @@ Device Assistance v1.39.0, fresh relay reports 2026-12-01T05:52Z and 06:15Z: `ro
 
 Full leverage audit and change log: `~/workspace/muse-device-assistance/docs/routine-leverage-map-2026-12-01.md`.
 
+**Registry follow-on (2026-12-05, DA v1.49.0):** the `status_full` row above is the 2026-12-01 snapshot, kept for the record. The key was REMOVED from the app in v1.49.0 (15 keys remain) and Jonathan deleted the on-phone "Device status full" routine the same day; ground truth is the census report only. The last live consumer of the poke, battery-guardian.py's post-fire verification, was retired the same day: `verify_power_actual()` no longer enqueues a routine_fire for the dump — it polls the DA report through Home Assistant (`sensor.da_phone_6e38847f_report`) and compares `phone_status.power_save`, the same census-era read mode-sync.sh / mode-verify-async.sh use. No live lane fires or references status_full for verification anymore.
+
 ---
 
 ## Phone host-script procedures and status reads (absorbed from local-phone-automations, 2026-11-26, Tending §24 C13)
 
-Tombstone: Absorbed local-phone-automations on 2026-11-26 (Tending §24 run). Decision-engine verdict: MERGE-WITH-CONDITIONS. This section is append-only: the live content of the absorbed skill (host-script procedures for mode-sync.sh / routine-control.sh / battery-guardian.py / movie_bundle.py, relay reads via phone-status-read.py, and the Device status reads section) lives here now. The absorbed skill's MacroDroid history does NOT live here: it is preserved in full at `~/workspace/custom-skills/local-_archive/phone-automations-SKILL.md.full-20261126`, and `local-phone-automations` is now a pointer stub.
+Tombstone: Absorbed local-phone-automations on 2026-11-26 (Tending §24 run). Decision-engine verdict: MERGE-WITH-CONDITIONS. This section is append-only: the live content of the absorbed skill (host-script procedures for mode-sync.sh / routine-control.sh / battery-guardian.py / movie_bundle.py, relay reads via phone-status-read.py, and the Device status reads section) lives here now. The absorbed skill's MacroDroid history does NOT live here: it is preserved in full at `~/workspace/custom-skills/local-archive/phone-automations-SKILL.md.full-20261126`, and `local-phone-automations` is now a pointer stub.
 
 ### Guardrails (VERBATIM from local-phone-automations — hard rules, do not paraphrase away)
 
@@ -2970,7 +3064,7 @@ Tombstone: Absorbed local-phone-automations on 2026-11-26 (Tending §24 run). De
 - **On-demand request/response (primary, and now the ONLY responder).** StephAI fires the universal macro's `?do=status` webhook; the MacroDroid status branch POSTs the 5 fields — battery, charging, wifi_ssid, ringer_mode, screen_on — through the `phone-status` ingress in seconds. StephAI accepts only a response with `received_at` NEWER than the request; no POST within 180s = unknown, never stale data. Full procedure below. The `phone-status-drain` hook (120s poll) keeps the latest record in `~/hooks/state/phone-status-latest.json` either way. **The status fields carry NO Current mode** — since the Bixby keyword retirement (2026-10-14), phone mode truth is the Worker mode-state record only.
 - **MacroDroid event push (alerts only).** Low-battery events (< 20%) stay push-based: the macro fires on its own when the battery crosses the threshold, independent of any request. This is the only unsolicited push — no periodic timer.
 - **Deep reads / Current mode (webhook status_full).** Fire the universal macro's `?do=status_full` branch: its routine step runs his "Device status full" routine, which posts the full 19-field dump as a "Device Status" notification from Modes and Routines (`com.samsung.android.app.routines`). Grab it ~5–10s after the fire via `device.invoke` → `notifications.get`, parse positionally per the 19-field mapping in Channel 3 (field 1 = Current mode), then dismiss that notification by key in the same turn. Verified live 2026-10-14 09:22 EDT. (The dump does NOT arrive through the phone-notify ingress — the shade grab is the read path. The keyword-fired version and the mute-first workflow are retired/historical.)
-- **adb deep reads (EMERGENCY DIAGNOSTICS ONLY — the adb-tailscale channel was retired 2026-10-10, wave 4; full text archived at `~/workspace/custom-skills/local-_archive/adb-tailscale-SKILL.md.full-20261010`).** The helper scripts in `~/workspace/bin/adb-*.sh` remain on disk for break-glass diagnostics (`dumpsys`, `logcat`, file pulls) when every live channel — MacroDroid push, Bixby keywords, TeamViewer — is down. Not a routine read path: the tunnel ran ~90% connection failures, which is why the channel was deprecated. Same operating rules below apply.
+- **adb deep reads (EMERGENCY DIAGNOSTICS ONLY — the adb-tailscale channel was retired 2026-10-10, wave 4; full text archived at `~/workspace/custom-skills/local-archive/adb-tailscale-SKILL.md.full-20261010`).** The helper scripts in `~/workspace/bin/adb-*.sh` remain on disk for break-glass diagnostics (`dumpsys`, `logcat`, file pulls) when every live channel — MacroDroid push, Bixby keywords, TeamViewer — is down. Not a routine read path: the tunnel ran ~90% connection failures, which is why the channel was deprecated. Same operating rules below apply.
 
 ### Purpose
 On-demand reads of the S24+'s live state via the universal macro's webhook status branch (below). The Bixby keyword path is retired (2026-10-14); there is no second responder anymore.
@@ -3045,6 +3139,8 @@ Return the parsed fields the caller asked for (or the full 19-field map) plus th
 - **POWER-SAVING ESCALATION LADDER — STANDARD FIRST, THEN MAXIMUM (his correction, 2026-11-01 — "You seem to always go to the maximum power saving instead of standard first and then maximum"):** escalation moves at most ONE step per transition — off → standard → maximum — never off → maximum in one jump, in the battery guardian AND in any manual power fire. Root cause found in `battery-guardian.py`: the picker chose the lightest mode whose next-charge projection cleared the 15% reserve, and whenever standard's projection also missed (long gap to the next charge + ~12%/hr off-drain) it fell through straight to maximum — the log through 2026-11-01 shows 26 maximum fires vs 8 standard, including off→max at 32% on 2026-11-01 15:53 EST, the fire that prompted his comment. Fix the same day: a ladder cap in the guardian's decide block (backup `battery-guardian.py.bak-20261101-ladder`; py_compile + dry-run verified); the level≤20 hysteresis bypass still lets a critical phone take the second step on the next tick, and the wake-a-human line still fires off the maximum projection, so the ladder costs no safety. Side benefit: standard will finally accrue measured drain samples (its rate was still the 5.94 seed because it almost never stayed on).
 - **AWAY IS NOT A MODE — ITS LATCH NEVER SELF-CLEARS; mode-sync §2.5 NOW CLEARS IT (fix 2026-11-02, his order — "Conflicting routines running, fix and make sure it never happens again"):** the 2026-10-28 "Modes clear each other" rule applies ONLY among real Samsung Modes (Home/Morning/Sleep/Theater…). **Switch Away mode flips no Samsung Mode** (mode-sync §2 header has said so all along) — it is a pure routine latch ("Until you stop it"), so firing Home/Night/Morning never clears it. Recurrence record: latched Oct 14 (cleared manually Oct 15), Nov 1 (cleared manually at his catch), and Nov 1 19:40 EST by presence-watch-leg2's away sync — the Nov 2 03:50 EST leg4 night sync then logged "phone current mode is away; firing night directly — no toggle-off fire" and Away co-ran with the location-triggered **At Home** routine all day (his screenshot 2026-11-02 17:26: At Home running 4:11 PM + Switch Away running 11/1/26; fresh dump 17:30 field1=None, field2="At Home, Switch Away mode, or 1 other"). **Fix in `mode-sync.sh` §2.5 (backup `mode-sync.sh.bak-20261102-away-latch`):** believed-state toggle-clear — `hidden_files/away-latch-state.json` records the latch (updated on every verified away fire and every clear; seeded off from the 2026-11-02 17:31 dump, field2 "At Home or Device status full", no tail, after one away toggle fire). A non-away sync with the latch believed on (latch file on, OR a fresh ≤1800s ack reading actual=away — the Mode Poll's own away applications land on the second signal) re-fires `?do=mode&m=away` ONCE before the target fire to toggle the latch off, then forces the target fire (no skip-fire may consume the run; the clear's ack superseded the pre-read). Symmetrically, an away sync onto an already-latched switch now skip-fires (belief + fresh ack) instead of toggling it off — the 2026-10-15 landmine closed from both directions. Never a blind toggle: no believed-on signal, no fire; a phone-side manual toggle by Jonathan is the known desync edge — re-seed the latch file from a status_full dump. Live verification 2026-11-02: manual clear + `mode-sync.sh home` verified on all legs (Worker seq139 home, ST Home, HA home, dump field1=Home, field2 named At Home only); a second patched home run correctly skip-fired with NO away toggle (believed off). The clear path's first natural away→non-away transition is the remaining proof — it must log `AWAY-LATCH CLEAR` in mode-sync.log; Tending checks for it after the next away sync.
 - **Reporting-leg failure mode (verified 2026-10-17/18):** the phone can stop REPORTING its mode while the fire path still works — mode-state actual goes stale (last ack 2026-10-16 03:06 EDT), the #routine census goes absent, and mode-sync fails closed by design (exit 4, CENSUS UNREADABLE). Do not diagnose this as a site/endpoint outage (that misdiagnosis happened 2026-10-17 08:52 and was refuted on re-read). Interim levers: direct universal-macro fires (confirmed landed on his end) and the ST Run <Mode> switches for the house side. Repair path: the queued TeamViewer session (Mode Poll v2 + Notify Push v2 imports + census repair; needs-you 58ba5ca4). **Update 2026-10-28:** the ack leg landed fresh again on the 11:57 Home fire (above); the census ingress is still empty, so mode-sync's census is informational only now (see the 2026-10-28 mode-sync update) — the ack / status_full dump is the verification surface.
+*Build records resume here: the v1.41 through v1.51.2 sections below are executor history (mirrored in the installed skill's `references/version-history-v1.41-v1.51.md`). The Home Assistant fallback lane after them is operational and synced.*
+
 ## v1.41 multi-device + Muse-led setup (2026-12-03)
 
 This section supersedes any earlier text implying one shared phone lane or a user-performed secret copy. It is written generically so any Muse install sharing this tool can follow it for its own user.
@@ -3481,4 +3577,4 @@ The Fold8's HA Companion app is a standing FALLBACK lane, never a replacement fo
 - **HA registry procedure:** exchange the "Muse" refresh token in `/home/hatch/homeassistant/config/.storage/auth` at `/auth/token`, then websocket `config/entity_registry/update` with `disabled_by: null` (script pattern: /tmp/ha_ws.py, rebuild as needed). REST states reads use the same access token. Never print or log the HA owner token.
 - **Report consumers re-pointed to HA (2026-12-11):** `adb-ensure.sh` reads the HA `/phone-bridge/report` first (box relay copy froze 2026-12-08), and `phone-status-read.py` reads the DA report via the `ha` CLI entity `sensor.da_phone_6e38847f_report` with the relay as fallback only.
 
-_Mirrored into this in-repo copy 2026-12-11 (Surface 4, app suite, phone entities update) from the canonical section in ~/workspace/custom-skills/local-muse-device-assistance/SKILL.md; the two copies are otherwise divergent documents, and full reconciliation of the copies remains a separate decision._
+_This section was mirrored into this in-repo copy 2026-12-11 (Surface 4, app suite, phone entities update) from the canonical section in ~/workspace/custom-skills/local-muse-device-assistance/SKILL.md. The two copies were fully reconciled later the same day; see the two-copy note at the top of this document._
