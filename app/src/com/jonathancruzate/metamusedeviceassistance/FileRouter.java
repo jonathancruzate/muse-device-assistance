@@ -104,18 +104,39 @@ public final class FileRouter {
                     }
                     break;
                 }
-                case "files_hash":
+                case "files_hash": {
                     r = requireAccess(t0);
-                    if (r == null) r = hash(args[0], args[1], t0);
+                    if (r == null) {
+                        // Gate shape (v1.51.2): {folder, name, segment...}
+                        String[] segs = args.length > 2
+                                ? Arrays.copyOfRange(args, 2, args.length)
+                                : new String[0];
+                        r = hash(args[0], segs, args[1], t0);
+                    }
                     break;
-                case "files_move":
+                }
+                case "files_move": {
                     r = requireAccess(t0);
-                    if (r == null) r = move(ctx, args[0], args[1], args[2], t0);
+                    if (r == null) {
+                        // Gate shape (v1.51.2): {folder, dest, name, segment...}
+                        String[] segs = args.length > 3
+                                ? Arrays.copyOfRange(args, 3, args.length)
+                                : new String[0];
+                        r = move(ctx, args[0], args[1], segs, args[2], t0);
+                    }
                     break;
-                case "files_trash":
+                }
+                case "files_trash": {
                     r = requireAccess(t0);
-                    if (r == null) r = trash(ctx, args[0], args[1], t0);
+                    if (r == null) {
+                        // Gate shape (v1.51.2): {folder, name, segment...}
+                        String[] segs = args.length > 2
+                                ? Arrays.copyOfRange(args, 2, args.length)
+                                : new String[0];
+                        r = trash(ctx, args[0], segs, args[1], t0);
+                    }
                     break;
+                }
                 case "files_organize":
                     r = requireAccess(t0);
                     if (r == null) r = organize(ctx, args[0], t0);
@@ -372,9 +393,18 @@ public final class FileRouter {
         return ok(out, t0);
     }
 
-    private static LoopbackAdb.Result hash(String token, String name, long t0)
+    private static LoopbackAdb.Result hash(String token, String[] segs,
+                                           String name, long t0)
             throws Exception {
-        File f = new File(new File(FilePlan.folderPath(token)), name);
+        if (FilePlan.isCredentialPattern(name)) {
+            return new LoopbackAdb.Result(false, "", ms(t0),
+                    "credential_pattern_refused");
+        }
+        File dir = resolveDir(token, segs);
+        if (dir == null) {
+            return new LoopbackAdb.Result(false, "", ms(t0), "bad_subfolder_path");
+        }
+        File f = new File(dir, name);
         if (!f.isFile()) {
             return new LoopbackAdb.Result(false, "", ms(t0), "not_a_file");
         }
@@ -387,7 +417,9 @@ public final class FileRouter {
             int n;
             while ((n = in.read(buf)) != -1) md.update(buf, 0, n);
         }
+        String subH = subLabel(segs);
         String out = "files_hash folder=" + token
+                + (subH.isEmpty() ? "" : " sub=" + subH)
                 + " size=" + f.length()
                 + " sha256=" + WearProtocol.toHex(md.digest())
                 + " name=" + FilePlan.sanitizeForOutput(name);
@@ -409,26 +441,50 @@ public final class FileRouter {
     }
 
     private static LoopbackAdb.Result move(Context ctx, String token,
-                                           String destToken, String name, long t0) {
-        File src = new File(new File(FilePlan.folderPath(token)), name);
+                                           String destToken, String[] segs,
+                                           String name, long t0) {
+        if (FilePlan.isCredentialPattern(name)) {
+            return new LoopbackAdb.Result(false, "", ms(t0),
+                    "credential_pattern_refused");
+        }
+        File dir = resolveDir(token, segs);
+        if (dir == null) {
+            return new LoopbackAdb.Result(false, "", ms(t0), "bad_subfolder_path");
+        }
+        File src = new File(dir, name);
         if (!src.isFile()) {
             return new LoopbackAdb.Result(false, "", ms(t0), "not_a_file");
         }
         File dst = new File(new File(FilePlan.folderPath(destToken)), name);
         String err = moveVerified(src, dst);
         if (err != null) return new LoopbackAdb.Result(false, "", ms(t0), err);
-        return ok("files_move " + token + " -> " + destToken
+        String subM = subLabel(segs);
+        return ok("files_move " + token
+                + (subM.isEmpty() ? "" : "/" + subM) + " -> " + destToken
                 + " size=" + dst.length()
                 + " name=" + FilePlan.sanitizeForOutput(name), t0);
     }
 
     private static LoopbackAdb.Result trash(Context ctx, String token,
-                                            String name, long t0) {
-        File src = new File(new File(FilePlan.folderPath(token)), name);
+                                            String[] segs, String name, long t0) {
+        if (FilePlan.isCredentialPattern(name)) {
+            return new LoopbackAdb.Result(false, "", ms(t0),
+                    "credential_pattern_refused");
+        }
+        File dir = resolveDir(token, segs);
+        if (dir == null) {
+            return new LoopbackAdb.Result(false, "", ms(t0), "bad_subfolder_path");
+        }
+        File src = new File(dir, name);
         if (!src.isFile()) {
             return new LoopbackAdb.Result(false, "", ms(t0), "not_a_file");
         }
+        // Trash preserves the subfolder chain under
+        // .muse-trash/<folder>/ so a subfolder file can never
+        // collide with (or overwrite) a same-named root file, and
+        // restore is a move back to the same subfolder.
         File trashDir = new File(FilePlan.TRASH_ROOT, token);
+        for (String s : segs) trashDir = new File(trashDir, s);
         File dst = new File(trashDir, name);
         if (dst.exists()) dst = new File(trashDir, collisionName(name));
         String err = moveVerified(src, dst);
@@ -436,10 +492,14 @@ public final class FileRouter {
         try (FileWriter w = new FileWriter(
                 new File(FilePlan.TRASH_ROOT, "ledger.txt"), true)) {
             w.write(System.currentTimeMillis() + " | "
-                    + FilePlan.folderPath(token) + "/" + name
+                    + src.getAbsolutePath()
                     + " -> " + dst.getAbsolutePath() + "\n");
         } catch (Exception ignored) {}
-        return ok("files_trash " + token + " -> .muse-trash/" + token
+        String subT = subLabel(segs);
+        return ok("files_trash " + token
+                + (subT.isEmpty() ? "" : "/" + subT)
+                + " -> .muse-trash/" + token
+                + (subT.isEmpty() ? "" : "/" + subT)
                 + " size=" + dst.length()
                 + " name=" + FilePlan.sanitizeForOutput(dst.getName()), t0);
     }

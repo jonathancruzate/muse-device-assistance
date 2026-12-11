@@ -93,6 +93,25 @@ public class ShellAllowlistTest {
     expect(ShellAllowlist.checkNative("voice_mode", List.of("off")).allowed, "voice_mode off allowed");
     expect(!ShellAllowlist.checkNative("voice_mode", List.of("now")).allowed, "voice_mode bad arg refused");
 
+    // ---- v1.50 voice_call direct payload gate ----
+    expect(ShellAllowlist.isNativeTemplate("voice_call"), "voice_call is native template");
+    ShellAllowlist.NativeGate vcNone = ShellAllowlist.checkNative("voice_call", List.of());
+    expect(vcNone.allowed && "voice_call".equals(vcNone.op) && vcNone.arg == null, "voice_call no-arg allowed with null arg (legacy marker fallback)");
+    ShellAllowlist.NativeGate vcPayload = ShellAllowlist.checkNative("voice_call",
+        List.of("Time", "to", "head", "out", "for", "the", "office."));
+    expect(vcPayload.allowed && "voice_call".equals(vcPayload.op)
+        && "Time to head out for the office.".equals(vcPayload.arg), "voice_call phrase args allowed and joined with single spaces");
+    ShellAllowlist.NativeGate vcPhrase = ShellAllowlist.checkNative("voice_call",
+        List.of("Time to head out", "for the office."));
+    expect(vcPhrase.allowed && "Time to head out for the office.".equals(vcPhrase.arg), "voice_call quoted phrase args joined correctly");
+    expect(!ShellAllowlist.checkNative("voice_call", List.of("don't")).allowed, "voice_call banned character (apostrophe) refused");
+    expect(!ShellAllowlist.checkNative("voice_call", List.of("say \"hi\"")).allowed, "voice_call banned character (double quote) refused");
+    expect(!ShellAllowlist.checkNative("voice_call", List.of("back\\slash")).allowed, "voice_call banned character (backslash) refused");
+    java.util.List<String> vcLong = new java.util.ArrayList<>();
+    for (int i = 0; i < 9; i++) vcLong.add("x".repeat(250));
+    expect(!ShellAllowlist.checkNative("voice_call", vcLong).allowed, "voice_call joined payload over 2000 chars refused");
+    expect(!ShellAllowlist.checkNative("voice_call", List.of("x".repeat(257))).allowed, "voice_call single arg over 256 chars refused");
+
     // ---- v1.5.1 Galaxy Buds plugin routing gates ----
     // ---- v1.35 routine_fire + sound_set gates ----
     expect(ShellAllowlist.isNativeTemplate("routine_fire"), "routine_fire is native template");
@@ -393,6 +412,51 @@ public class ShellAllowlistTest {
     expect(!com.jonathancruzate.metamusedeviceassistance.FilePlan.folderOk("android"), "FilePlan android token refused");
     expect(com.jonathancruzate.metamusedeviceassistance.FilePlan.nameOk("a b.pdf"), "FilePlan name with space ok");
     expect(!com.jonathancruzate.metamusedeviceassistance.FilePlan.nameOk(".."), "FilePlan dotdot refused");
+
+    // ---- v1.51.2: files_hash / files_trash / files_move subfolders ----
+    ShellAllowlist.NativeGate fHashSub = ShellAllowlist.checkNative("files_hash",
+            Arrays.asList("download", "APKs", "::", "old.apk"));
+    expect(fHashSub.allowed && fHashSub.args != null && fHashSub.args.length == 3
+            && "old.apk".equals(fHashSub.args[1]) && "APKs".equals(fHashSub.args[2]),
+            "files_hash get-style subfolder");
+    ShellAllowlist.NativeGate fHashSub2 = ShellAllowlist.checkNative("files_hash",
+            Arrays.asList("download", "::", "APKs", "::", "old installer.apk"));
+    expect(fHashSub2.allowed && fHashSub2.args.length == 3
+            && "old installer.apk".equals(fHashSub2.args[1]) && "APKs".equals(fHashSub2.args[2]),
+            "files_hash list-style subfolder with joined name");
+    expect(!ShellAllowlist.checkNative("files_hash",
+            Arrays.asList("download", "::", "APKs", "old.apk")).allowed,
+            "files_hash list-style without name separator refused");
+    expect(!ShellAllowlist.checkNative("files_hash",
+            Arrays.asList("download", "..", "::", "x.apk")).allowed,
+            "files_hash traversal segment refused");
+    expect(!ShellAllowlist.checkNative("files_hash",
+            Arrays.asList("download", "a/b", "::", "x.apk")).allowed,
+            "files_hash separator segment refused");
+    expect(!ShellAllowlist.checkNative("files_hash",
+            Arrays.asList("download", "APKs", "::", "Google Passwords.csv")).allowed,
+            "files_hash credential-pattern refused");
+    expect(!ShellAllowlist.checkNative("files_trash",
+            Arrays.asList("documents", "::", "github-recovery-codes.txt")).allowed,
+            "files_trash recovery name in segment position is not a target");
+    ShellAllowlist.NativeGate fTrashSub = ShellAllowlist.checkNative("files_trash",
+            Arrays.asList("download", "APKs", "::", "old.apk"));
+    expect(fTrashSub.allowed && "old.apk".equals(fTrashSub.args[1])
+            && "APKs".equals(fTrashSub.args[2]), "files_trash get-style subfolder");
+    expect(!ShellAllowlist.checkNative("files_trash",
+            Arrays.asList("download", "APKs", "::", "my passwords.txt")).allowed,
+            "files_trash credential-pattern refused");
+    ShellAllowlist.NativeGate fMoveSub = ShellAllowlist.checkNative("files_move",
+            Arrays.asList("download", "documents", "APKs", "::", "x.pdf"));
+    expect(fMoveSub.allowed && fMoveSub.args.length == 4
+            && "x.pdf".equals(fMoveSub.args[2]) && "APKs".equals(fMoveSub.args[3]),
+            "files_move get-style source subfolder");
+    expect(com.jonathancruzate.metamusedeviceassistance.FilePlan.isCredentialPattern("Google Passwords.csv"),
+            "FilePlan credential password");
+    expect(com.jonathancruzate.metamusedeviceassistance.FilePlan.isCredentialPattern("github-recovery-codes.txt"),
+            "FilePlan credential recovery");
+    expect(!com.jonathancruzate.metamusedeviceassistance.FilePlan.isCredentialPattern("old.apk"),
+            "FilePlan non-credential apk");
 
     // ---- v1.25: screen_* gates ----
     expect(ShellAllowlist.isNativeTemplate("screen_shot"), "screen_shot is native template");
@@ -695,6 +759,44 @@ public class ShellAllowlistTest {
     // (Store, RoutineFirer.fire) is covered by the typed gate code
     // paths and the live report read-back, same split as v1.38's
     // camera executor refusals.
+
+    // v1.51.0: rawObservedMode — the ONLY observed-mode input a
+    // verdict or fire verification may use for a real Mode. The
+    // running census lists switch routines while their Mode is OFF
+    // (2026-12-08 08:50 UTC: all four switch routines listed, raw
+    // mode None), so census-substring resolution certified a Home
+    // engagement that never happened (seq 307 "verified" 1.3 s after
+    // firing; the phone sat modeless for two hours).
+    expect("".equals(Reconciler.rawObservedMode("None")),
+            "raw mode: None -> empty (no Mode engaged)");
+    expect("".equals(Reconciler.rawObservedMode("")),
+            "raw mode: empty -> empty");
+    expect("".equals(Reconciler.rawObservedMode(null)),
+            "raw mode: null -> empty");
+    expect("Home".equals(Reconciler.rawObservedMode("Home")),
+            "raw mode: Home -> Home");
+    expect("Home".equals(Reconciler.rawObservedMode("At Home")),
+            "raw mode: At Home canonicalizes -> Home");
+    expect("Sleep".equals(Reconciler.rawObservedMode("Sleep")),
+            "raw mode: Sleep -> Sleep");
+    expect("Morning".equals(Reconciler.rawObservedMode("Morning")),
+            "raw mode: Morning -> Morning");
+    // The seq-307 signature under raw semantics: raw mode empty,
+    // the Home switch routine idling in the census. The plan must
+    // FIRE home (previously: resolved "Home" from the census, plan
+    // empty, verdict in_sync — the false ack).
+    expect(Actuation.planSteps("home", Reconciler.rawObservedMode("None"),
+                    "Switch Home mode, At Home")
+                    .equals(List.of("fire:home")),
+            "act plan: raw None + switch idling in census -> [fire:home] (seq 307 regression)");
+    expect(!Actuation.stepEffectObserved("fire:home",
+                    Reconciler.rawObservedMode("None"),
+                    "Switch Home mode, At Home"),
+            "act effect: fire:home NOT observed from census alone (seq 307 regression)");
+    expect(Actuation.stepEffectObserved("fire:home",
+                    Reconciler.rawObservedMode("Home"),
+                    "Switch Home mode, At Home"),
+            "act effect: fire:home observed when the RAW mode reads Home");
 
     // In-sync states plan nothing.
     expect(Actuation.planSteps("home", "Home", "At Home").isEmpty(),

@@ -423,6 +423,17 @@ public final class ShellAllowlist {
         if ("voice_bridge".equals(template)) {
             return checkVoiceBridge(args);
         }
+        // v1.50: voice_call is gated by its OWN validator, before
+        // shared hygiene(), for the same reason as voice_bridge:
+        // with args, its slots carry the call payload as free text
+        // that hygiene()'s charset bans outright, and the payload
+        // NEVER becomes shell text — VoiceBridge hands it to the
+        // accessibility service, which types it into the Muse app's
+        // composer as a typed value. Zero args keeps the legacy
+        // no-payload fire working (fixed marker fallback on-device).
+        if ("voice_call".equals(template)) {
+            return checkVoiceCall(args);
+        }
         // v1.21: self_update is gated by its OWN validator, before
         // shared hygiene(), for the same reason as wear_install_face:
         // its slots carry a URL and a sha256 that hygiene()'s charset
@@ -502,9 +513,6 @@ public final class ShellAllowlist {
                 if ("on".equals(args.get(0))) return nAllow("voice_on");
                 if ("off".equals(args.get(0))) return nAllow("voice_off");
                 return nRefuse("needs <toggle|on|off>");
-            case "voice_call":
-                if (!args.isEmpty()) return nRefuse("takes no args");
-                return nAllow("voice_call");
             case "voicemail_export":
                 if (!args.isEmpty()) return nRefuse("takes no args");
                 return nAllow("voicemail_export");
@@ -781,6 +789,31 @@ public final class ShellAllowlist {
      * joined text rides NativeGate.arg.
      */
     private static NativeGate checkVoiceBridge(List<String> args) {
+        return checkJoinedText("voice_bridge", args);
+    }
+
+    /**
+     * The voice_call gate (v1.50, direct context injection): zero
+     * args is the legacy fire — allowed, op "voice_call" with a
+     * null arg, and VoiceBridge falls back to the fixed marker.
+     * One or more args are the call payload itself, validated
+     * exactly like voice_bridge text by the shared helper below
+     * and carried on NativeGate.arg.
+     */
+    private static NativeGate checkVoiceCall(List<String> args) {
+        if (args.isEmpty()) return nAllow("voice_call");
+        return checkJoinedText("voice_call", args);
+    }
+
+    /**
+     * Shared free-text gate for voice_bridge and voice_call: the
+     * args are the words/phrases of one typed message, joined here
+     * with single spaces into the single typed value the named op
+     * consumes. Rules: at least one arg; each arg 1..256 chars;
+     * joined total at most 2000 chars; no control characters and
+     * no " ' ` \ characters in any arg.
+     */
+    private static NativeGate checkJoinedText(String op, List<String> args) {
         if (args.isEmpty()) return nRefuse("needs <text...>");
         StringBuilder sb = new StringBuilder();
         for (String a : args) {
@@ -798,7 +831,7 @@ public final class ShellAllowlist {
             sb.append(a);
             if (sb.length() > 2000) return nRefuse("text too long");
         }
-        return new NativeGate(true, "voice_bridge", null, sb.toString());
+        return new NativeGate(true, op, null, sb.toString());
     }
 
     /**
@@ -1133,15 +1166,43 @@ public final class ShellAllowlist {
             }
             case "files_hash":
             case "files_trash": {
+                // v1.51.2 subfolder forms (the v1.36 files_list /
+                // files_get shapes, which v1.24 hash/trash never got —
+                // the Dec 6, 2026 weekly run proved both argument
+                // orders failed with not_a_file in FileRouter):
+                //   legacy:      <folder> <name...>
+                //   get-style:   <folder> <segment...> :: <name...>
+                //   list-style:  <folder> :: <segment...> :: <name...>
+                // Gate output shape: {folder, name, segment...}
+                // (the files_get shape).
                 if (args.size() < 2 || !FilePlan.folderOk(args.get(0))) {
-                    return nRefuse("needs <folder> <name...>");
+                    return nRefuse("needs <folder> <name...> or a :: subfolder form");
                 }
-                String name = joinName(args, 1);
-                if (name == null) return nRefuse("bad file name");
-                return new NativeGate(true, template, null, null,
-                        new String[]{args.get(0), name});
+                String[][] parsed = parseFileTarget(args, 1);
+                if (parsed == null) return nRefuse("bad subfolder path or file name");
+                String name = parsed[0][0];
+                if (FilePlan.isCredentialPattern(name)) {
+                    return nRefuse("credential_pattern_refused");
+                }
+                String[] segs = parsed[1];
+                String[] out = new String[2 + segs.length];
+                out[0] = args.get(0);
+                out[1] = name;
+                System.arraycopy(segs, 0, out, 2, segs.length);
+                if (FilePlan.subPath(out[0], segs) == null) {
+                    return nRefuse("bad subfolder path");
+                }
+                return new NativeGate(true, template, null, null, out);
             }
             case "files_move": {
+                // v1.51.2: same :: subfolder forms for the SOURCE
+                // file, after the dest-folder token:
+                //   legacy:      <folder> <dest> <name...>
+                //   get-style:   <folder> <dest> <segment...> :: <name...>
+                //   list-style:  <folder> <dest> :: <segment...> :: <name...>
+                // Gate output shape: {folder, dest, name, segment...}.
+                // The destination stays a folder-token root (existing
+                // semantics); only the source gains subfolders.
                 if (args.size() < 3 || !FilePlan.folderOk(args.get(0))
                         || !FilePlan.folderOk(args.get(1))) {
                     return nRefuse("needs <folder> <dest-folder> <name...>");
@@ -1149,14 +1210,69 @@ public final class ShellAllowlist {
                 if (args.get(0).equals(args.get(1))) {
                     return nRefuse("source and destination folder are the same");
                 }
-                String name = joinName(args, 2);
-                if (name == null) return nRefuse("bad file name");
-                return new NativeGate(true, template, null, null,
-                        new String[]{args.get(0), args.get(1), name});
+                String[][] parsed = parseFileTarget(args, 2);
+                if (parsed == null) return nRefuse("bad subfolder path or file name");
+                String name = parsed[0][0];
+                if (FilePlan.isCredentialPattern(name)) {
+                    return nRefuse("credential_pattern_refused");
+                }
+                String[] segs = parsed[1];
+                String[] out = new String[3 + segs.length];
+                out[0] = args.get(0);
+                out[1] = args.get(1);
+                out[2] = name;
+                System.arraycopy(segs, 0, out, 3, segs.length);
+                if (FilePlan.subPath(out[0], segs) == null) {
+                    return nRefuse("bad subfolder path");
+                }
+                return new NativeGate(true, template, null, null, out);
             }
             default:
                 return nRefuse("unknown native template");
         }
+    }
+
+    /** v1.51.2: parse a files_hash / files_trash / files_move file
+     *  target starting at args[from]: an optional subfolder chain
+     *  plus a file name, in the legacy (no ::), get-style
+     *  (<segment...> :: <name...>), or list-style
+     *  (:: <segment...> :: <name...>) form. Returns
+     *  {{name}, {segment...}} or null when the chain is too deep,
+     *  a segment fails FilePlan.segmentOk, or the name fails
+     *  joinName. A bare "::" chain with no second "::" separator
+     *  is refused: without it the segment/name boundary is
+     *  ambiguous, and guessing it is how the Dec 6 orders failed. */
+    private static String[][] parseFileTarget(List<String> args, int from) {
+        List<String> segArgs = new ArrayList<>();
+        List<String> nameArgs;
+        if (from < args.size() && "::".equals(args.get(from))) {
+            int sep2 = -1;
+            for (int i = from + 1; i < args.size(); i++) {
+                if ("::".equals(args.get(i))) { sep2 = i; break; }
+            }
+            if (sep2 < 0) return null;
+            segArgs.addAll(args.subList(from + 1, sep2));
+            nameArgs = args.subList(sep2 + 1, args.size());
+        } else {
+            int sep = -1;
+            for (int i = from; i < args.size(); i++) {
+                if ("::".equals(args.get(i))) { sep = i; break; }
+            }
+            if (sep >= 0) {
+                segArgs.addAll(args.subList(from, sep));
+                nameArgs = args.subList(sep + 1, args.size());
+            } else {
+                nameArgs = args.subList(from, args.size());
+            }
+        }
+        if (segArgs.size() > FilePlan.MAX_SUB_DEPTH) return null;
+        for (String s : segArgs) {
+            if (!FilePlan.segmentOk(s)) return null;
+        }
+        if (nameArgs.isEmpty()) return null;
+        String name = joinName(new ArrayList<>(nameArgs), 0);
+        if (name == null) return null;
+        return new String[][]{{name}, segArgs.toArray(new String[0])};
     }
 
     /** Join args[from..] with single spaces into one file name and
