@@ -576,6 +576,22 @@ every recovery needed manual phone-side steps.
   Without the grant, the app logs the need at most every 6 hours and
   surfaces it on the status screen. This class **never opens an ADB
   connection and never touches pairing**.
+- **One-tap re-grant (v1.51.3, installed + proven live
+  2026-12-11):** the app carries a **Grant secure settings**
+  button (ADB bridge section of the status screen) that
+  self-grants `WRITE_SECURE_SETTINGS` through its own paired
+  loopback shell (`pm grant` over `LoopbackAdb.execute`, the
+  self_update staging mechanism) and verifies by re-checking the
+  permission before claiming success. Manual button only, no
+  auto-grant. **Landed 2026-12-11:** the self_update enqueue was
+  blocked on the agent side, so Jonathan sideloaded the
+  chat-supplied APK and tapped the button; a fresh Fold8 report
+  verified 1.51.3 / code 74 installed (from_code 73) with
+  `secure_settings_granted: true` and `self_heal_armed: true`
+  (paired, self-test green). The button is proven live, the
+  long-open self-heal grant item is CLOSED, and the one-tap
+  in-app grant is now the standard recovery whenever the grant
+  is lost.
 
 ## Tailscale reviver (v1.3.2; supersedes the v1.3.1 guardian)
 
@@ -1087,34 +1103,41 @@ long-press or the widget.
 - **VOICE CALL — the single combined fire (CANONICAL since
   2026-11-13; Jonathan's design orders 2026-11-11 12:16–12:19
   EST, live-verified end-to-end on a locked phone 2026-11-13
-  03:12–03:21 EST, his verdict: "it worked"):** the two-command
+  03:12–03:21 EST, his verdict: "it worked"; DIRECT PAYLOAD
+  since v1.50.0, 2026-12-08, Jonathan's order):** the two-command
   workflow above is superseded as the default by ONE command —
-  `phone-bridge-cmd.sh enqueue voice_call` (no args) →
-  `VoiceBridge.executeCombined`. One fire runs the whole
-  sequence in the only order that works: voice launch → the
-  fixed marker typed **as Jonathan** once the session is
-  observably CONNECTED → session speaks first from the payload →
-  return to his previous app with the session floating. The
-  mechanics that make it reliable, each one bought with a failed
-  live attempt on 2026-11-11/12:
-  * **Payload protocol v2 (semantic prep BEFORE the mechanical
-    fire):** the firing side (1) writes the payload into
-    `~/workspace/voice_context.md` (fired_at in America/New_York,
-    firing chat, what to tell him and why, written for the ear;
-    state PENDING → the firing side flips it to CONSUMED with
-    the outcome after the test), AND (2) sends the same payload
-    text to the **main chat** via `chat.send_message`, framed as
-    the voice session's context, BEFORE firing. Step (2) is
-    load-bearing: the session speaks from the in-chat payload.
-    The file alone is NOT a reliable channel — on 2026-11-11
-    (attempt 6) the session's two reads of the file tripped the
-    runtime's prompt-injection safety check and it refused to
-    speak from it; the session itself proposed the in-chat form
-    ("What's written in the chat between us, I can use"). The
-    typed turn itself is the fixed marker
-    (`VoiceBridge.VOICE_CONTEXT_MARKER`): "This was fired by
-    voice mode. Stay quiet until you read the voice context,
-    then speak first."
+  `phone-bridge-cmd.sh enqueue voice_call <payload as quoted
+  phrase args>` → `VoiceBridge.executeCombined(ctx, payload)`.
+  One fire runs the whole sequence in the only order that
+  works: voice launch → the payload itself typed **as Jonathan**
+  once the session is observably CONNECTED → session speaks
+  first from the payload → return to his previous app with the
+  session floating. The mechanics that make it reliable, each
+  one bought with a failed live attempt on 2026-11-11/12:
+  * **Direct payload (v1.50.0, CANONICAL):** the semantic
+    payload rides the `voice_call` command itself, as quoted
+    phrase args. The gate (`ShellAllowlist.checkVoiceCall`,
+    shared with `voice_bridge`) joins the args with single
+    spaces; each arg 1..256 chars, joined total at most 2000
+    chars, no control characters and no " ' ` \ characters.
+    Write the payload for the ear: what to tell him and why, in
+    the words the session should open with. The command result
+    confirms the injection ("voice_call dispatched (voice,
+    payload NNN chars, then return)"). A `voice_call` fired
+    with ZERO args still works as the legacy fallback: the app
+    types the fixed marker (`VoiceBridge.VOICE_CONTEXT_MARKER`:
+    "This was fired by voice mode. Stay quiet until you read
+    the voice context, then speak first.") — existing no-arg
+    firers keep working, but new fires carry the payload.
+  * **Payload protocol v2 is RETIRED (2026-12-08):** the old
+    prep — write the payload into `~/workspace/voice_context.md`
+    AND send it to the main chat via `chat.send_message` before
+    firing — is no longer performed. It existed because the
+    typed turn could only be the fixed marker (and the file
+    alone was never reliable: on 2026-11-11, attempt 6, the
+    session's reads of the file tripped the runtime's
+    prompt-injection safety check). `voice_context.md` is kept
+    as audit history only; do not write it for new fires.
   * **Prompt waits for CONNECTED, not for UI (v1.17):** the
     bridge hunt holds until `hatch-voice-call-connected` is
     observed on 2 consecutive polls — the generic session-UI
@@ -1126,6 +1149,57 @@ long-press or the widget.
     the 50 s watchdog), so no path can float him back before
     the prompt is sent (his order: "Prompt first then back to
     last app").
+  * **Stage-then-send (v1.50.1):** the paste no longer waits
+    for the connect (Jonathan, 2026-12-08: "it takes too long
+    for the injection package to paste the context"). While
+    the bridge hunt holds for CONNECTED it stages the payload
+    into the Muse composer (SET_TEXT, no Send tap — nothing
+    can deliver early) as soon as the composer is reachable,
+    on a tightened 200 ms hold poll (still 2 consecutive
+    CONNECTED polls, ~400 ms sustained). When the hold
+    releases, the send phase only verifies the composer still
+    holds the payload (re-setting it if the session cleared
+    it) and taps Send, retrying at 250 ms. If staging never
+    landed, the send phase is the old combined set + send.
+    The 30 s fallback, 20 s dwell, and return ordering are
+    unchanged. Record: project
+    `docs/v1.50.1-injection-latency-2026-12-08.md`.
+  * **Send-tap fix (v1.51.1; assigned as v1.50.2, renumbered
+    because v1.51.0/71 already existed):** on the 2026-12-09
+    live test, the staged payload's Send tap never landed
+    until Jonathan tapped into another side chat. Diagnosis
+    (from the code): the send phase took the first Muse
+    window from `getWindows()` with no active-window or
+    visibility check, and `clickNode`'s ACTION_CLICK is
+    refused on a Send node whose window is not the active one
+    under the live voice session — silently, on every 250 ms
+    retry (SET_TEXT staging needs neither, which is why
+    staging worked while the send hung). Fix, in order:
+    (1) foreground first — a combined fire's send phase
+    brings Muse forward via `launchAuraMain` when no Muse
+    window is active (window state only, never geometry);
+    (2) gesture-tap fallback — on ACTION_CLICK refusal,
+    `dispatchGesture` taps the Send node's LIVE
+    `getBoundsInScreen` center, re-read on every attempt, so
+    it holds at any size / resolution / fold state (Fold8
+    folded and unfolded, Duo spanned and single-panel);
+    delivery is proven by the composer clearing, never
+    assumed from the dispatch; (3) every failure mode (send
+    node not found, ACTION_CLICK refused, gesture
+    dispatched / completed / cancelled / missed) is
+    BridgeLog'd distinctly, once per send phase. Record:
+    project `docs/v1.51.1-send-tap-fix-2026-12-09.md`.
+  * **Re-pair after every update (Jonathan's observation,
+    2026-12-08, on the v1.50.1 self_update install):** after
+    an update the app has to be re-paired before the loopback
+    ADB lane works again. An install is therefore NOT landed
+    until the loopback is re-paired and a fresh report shows
+    `shell_bridge.paired = true` with `self_test_ok = true`.
+    This supersedes the November in-place-install notes
+    (pairing survived those installs) for the self_update
+    path: plan every self_update ship with the re-pair step
+    in the same run, and never report an update as fully
+    working on the version/stage read-back alone.
   * **20 s post-send dwell (v1.18):** after the marker sends,
     the return waits 20 s so the session side can actually
     process the payload and begin speaking before the float —
@@ -1210,8 +1284,8 @@ long-press or the widget.
   1 (15:20) and Stage 2 (15:45) delivered in chat, no reply,
   location home at 15:46; pre-flight `media_volume_get` read
   **1 of 15** → `media_volume_set 10` → read-back verified 10;
-  payload protocol v2 (`~/workspace/voice_context.md` + the
-  payload posted to the main chat before firing); single
+  direct payload on the fire itself (the v1.50 form; at the
+  time this was payload protocol v2, retired 2026-12-08); single
   `enqueue voice_call` (cmd-43c58bf2, 15:53 EST). The session
   connected, he woke, asked his question in-call ("Do I have
   time to shower quick?"), took the concrete answer (shower

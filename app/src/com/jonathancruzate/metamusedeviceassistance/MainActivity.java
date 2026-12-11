@@ -30,6 +30,7 @@ public class MainActivity extends Activity {
     private TextView stateView;
     private TextView adbView;
     private android.widget.CheckBox healCheck;
+    private TextView grantView;
     private TextView shellView;
     private android.widget.CheckBox shellCheck;
     private boolean syncingShellCheck;
@@ -186,6 +187,24 @@ public class MainActivity extends Activity {
             refresh();
         });
         root.addView(healCheck);
+
+        // v1.51.3: one-tap self-grant of WRITE_SECURE_SETTINGS.
+        // The grant is a development permission the shell uid can
+        // hand out via pm grant, and this app already holds a paired
+        // loopback shell (the same LoopbackAdb.execute lane
+        // SelfUpdateRouter stages installs through) — so a lost
+        // grant is fixed here, by Jonathan's tap, instead of a
+        // manual adb step from another device. Manual ONLY: no
+        // auto-grant on boot or on a timer. Success is never
+        // claimed from the command alone: the handler re-checks the
+        // permission (AdbBridge.secureSettingsGranted, the same
+        // check the report's secure_settings_granted field uses)
+        // and only a passing re-check counts.
+        grantView = new TextView(this);
+        grantView.setTextIsSelectable(true);
+        root.addView(grantView);
+
+        root.addView(button("Grant secure settings", v -> grantSecureSettings()));
 
         root.addView(button("Rediscover ADB endpoint", v -> {
             if (android.os.Build.VERSION.SDK_INT >= 33
@@ -889,6 +908,98 @@ public class MainActivity extends Activity {
         refresh();
     }
 
+    /**
+     * v1.51.3 "Grant secure settings" tap handler. Runs
+     * `pm grant <our package> android.permission.WRITE_SECURE_SETTINGS`
+     * through the paired loopback shell — the exact mechanism
+     * SelfUpdateRouter uses to stage installs (LoopbackAdb.execute),
+     * not a second shell path and not a shell_bridge command, so no
+     * allowlist entry is involved. Every outcome is BridgeLogged
+     * under ADB_GRANT and shown in grantView; success requires the
+     * post-command re-check (AdbBridge.secureSettingsGranted) to
+     * pass, never just a clean command stream.
+     */
+    private void grantSecureSettings() {
+        if (AdbBridge.secureSettingsGranted(this)) {
+            BridgeLog.log(this, "ADB_GRANT", "tap ignored: WRITE_SECURE_SETTINGS already granted");
+            toast("Secure settings already granted");
+            refresh();
+            return;
+        }
+        if (!Store.getBool(this, Store.K_SHELL_PAIRED, false)) {
+            // Not paired: say so plainly and leave the pairing flow
+            // below exactly as reachable as it is today.
+            BridgeLog.log(this, "ADB_GRANT", "tap refused: loopback shell not paired yet");
+            grantView.setText(grantStatusText(
+                    "Loopback shell is not paired yet — pair it in the "
+                    + "\"Local shell bridge\" section below first, then tap Grant again."));
+            toast("Pair the local shell first (section below)");
+            return;
+        }
+        grantView.setText(grantStatusText("Granting via the loopback shell…"));
+        toast("Granting secure settings…");
+        new Thread(() -> {
+            String outcome;
+            try {
+                LoopbackAdb.Result r = LoopbackAdb.execute(this, new String[]{
+                        "pm", "grant", getPackageName(),
+                        "android.permission.WRITE_SECURE_SETTINGS"});
+                if (!r.ok && "adb_unavailable".equals(r.error)) {
+                    outcome = "loopback-unavailable: " + r.stdoutTail;
+                    BridgeLog.log(this, "ADB_GRANT", "loopback unavailable: " + r.stdoutTail);
+                } else if (AdbBridge.secureSettingsGranted(this)) {
+                    // The re-check is the only success criterion.
+                    outcome = "granted";
+                    BridgeLog.log(this, "ADB_GRANT", "WRITE_SECURE_SETTINGS granted via loopback "
+                            + "pm grant and VERIFIED by re-check (cmd ok=" + r.ok + ")");
+                } else {
+                    outcome = "not-granted";
+                    BridgeLog.log(this, "ADB_GRANT", "pm grant ran (ok=" + r.ok
+                            + ") but re-check still NOT granted; pm output: "
+                            + (r.stdoutTail == null ? "" : r.stdoutTail.trim())
+                            + (r.error != null ? " error=" + r.error : ""));
+                }
+            } catch (Exception e) {
+                outcome = "error";
+                BridgeLog.log(this, "ADB_GRANT", "grant attempt errored: "
+                        + e.getClass().getSimpleName() + " " + e.getMessage());
+            }
+            final String o = outcome;
+            runOnUiThread(() -> {
+                switch (o) {
+                    case "granted":
+                        toast("Secure settings granted and verified");
+                        break;
+                    case "not-granted":
+                        toast("Grant command ran but the permission did not take — see log");
+                        break;
+                    case "error":
+                        toast("Grant attempt errored — see log");
+                        break;
+                    default:
+                        if (o.startsWith("loopback-unavailable")) {
+                            toast("Loopback ADB unavailable — reconnect or re-pair the local shell");
+                        } else {
+                            toast("Grant failed — see log");
+                        }
+                        break;
+                }
+                refresh();
+            });
+        }).start();
+    }
+
+    /** Grant status line under the button: live state from the same
+     *  check the report uses, plus an optional outcome note. */
+    private String grantStatusText(String note) {
+        String s = "WRITE_SECURE_SETTINGS: "
+                + (AdbBridge.secureSettingsGranted(this)
+                        ? "GRANTED — ADB self-heal can re-enable wireless debugging."
+                        : "not granted — self-heal cannot re-enable wireless debugging. "
+                        + "Tap \"Grant secure settings\" to fix it through the paired loopback shell.");
+        return note == null || note.isEmpty() ? s : s + "\n" + note;
+    }
+
     private Button button(String label, View.OnClickListener onClick) {
         Button b = new Button(this);
         b.setText(label);
@@ -961,6 +1072,10 @@ public class MainActivity extends Activity {
             ab.append("Discovered services: ")
               .append(Store.get(this, Store.K_ADB_ENDPOINTS_JSON, "[]")).append('\n');
             adbView.setText(ab.toString());
+        }
+
+        if (grantView != null) {
+            grantView.setText(grantStatusText(null));
         }
 
         if (shellView != null) {
