@@ -274,45 +274,72 @@ public final class PushObservers {
         PushChannels.Channel ch = PushChannels.MESSAGES;
         if (!PushChannels.isOn(app, ch)) return;
         if (!hasPerm(Manifest.permission.READ_SMS, ch)) return;
-        syncMessageUri(ch, Telephony.Sms.CONTENT_URI, "sms", Store.K_PUSH_MESSAGES_SMS_ID);
-        syncMessageUri(ch, Telephony.Mms.CONTENT_URI, "mms", Store.K_PUSH_MESSAGES_MMS_ID);
+        boolean smsOk = syncMessageUri(ch, Telephony.Sms.CONTENT_URI, "sms", Store.K_PUSH_MESSAGES_SMS_ID);
+        boolean mmsOk = syncMessageUri(ch, Telephony.Mms.CONTENT_URI, "mms", Store.K_PUSH_MESSAGES_MMS_ID);
+        // Both legs healthy: clear any stale channel error a fixed leg
+        // left behind (recordSuccess only runs on an actual push, so a
+        // quiet-but-healthy channel would otherwise wear the old error
+        // forever, as the MMS null-cursor error did from 2026-11-28
+        // until the v1.51.4 projection fix).
+        if (smsOk && mmsOk) PushChannels.recordError(app, ch, "");
     }
 
-    private void syncMessageUri(PushChannels.Channel ch, Uri uri, String kind, String idKey) {
+    private boolean syncMessageUri(PushChannels.Channel ch, Uri uri, String kind, String idKey) {
         try {
             long idCursor = Store.getLong(app, idKey, -1);
             if (idCursor < 0) { // first ON: seed to current max, no historical dump
                 Store.put(app, idKey, maxId(uri));
                 BridgeLog.log(app, "PUSH", "messages " + kind + " cursor seeded (no historical dump)");
-                return;
+                return true;
             }
-            try (Cursor c = app.getContentResolver().query(uri,
-                    new String[]{Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY,
-                            Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.READ},
+            // Per-kind projections: the MMS base table has no SMS
+            // "body"/"address"/"type" columns, and Samsung's MMS
+            // provider answers an SMS projection with a null cursor
+            // (the standing "messages query returned null for mms"
+            // error). MMS carries subject instead of body, msg_box
+            // instead of type, and dates in seconds, not millis.
+            boolean mms = "mms".equals(kind);
+            String[] projection = mms
+                    ? new String[]{Telephony.Mms._ID, Telephony.Mms.DATE,
+                            Telephony.Mms.MESSAGE_BOX, Telephony.Mms.READ,
+                            Telephony.Mms.SUBJECT}
+                    : new String[]{Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY,
+                            Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.READ};
+            try (Cursor c = app.getContentResolver().query(uri, projection,
                     Telephony.Sms._ID + " > ?", new String[]{String.valueOf(idCursor)},
                     Telephony.Sms._ID + " ASC")) {
-                if (c == null) { fail(ch, "messages query returned null for " + kind); return; }
+                if (c == null) { fail(ch, "messages query returned null for " + kind); return false; }
                 JSONArray items = new JSONArray();
                 long maxSeen = idCursor;
                 while (c.moveToNext() && items.length() < MAX_ITEMS) {
                     JSONObject o = new JSONObject();
                     o.put("id", c.getLong(0));
                     o.put("kind", kind);
-                    o.put("address", nz(c.getString(1)));
-                    o.put("body", nz(c.getString(2)));
-                    o.put("date", c.getLong(3));
-                    o.put("type", c.getInt(4));
-                    o.put("read", c.getInt(5) != 0);
+                    if (mms) {
+                        o.put("address", "");
+                        o.put("body", nz(c.getString(4)));
+                        o.put("date", c.getLong(1) * 1000L);
+                        o.put("type", c.getInt(2));
+                        o.put("read", c.getInt(3) != 0);
+                    } else {
+                        o.put("address", nz(c.getString(1)));
+                        o.put("body", nz(c.getString(2)));
+                        o.put("date", c.getLong(3));
+                        o.put("type", c.getInt(4));
+                        o.put("read", c.getInt(5) != 0);
+                    }
                     items.put(o);
                     if (c.getLong(0) > maxSeen) maxSeen = c.getLong(0);
                 }
-                if (items.length() == 0) return;
+                if (items.length() == 0) return true;
                 if (PushClient.push(app, ch.source, items)) Store.put(app, idKey, maxSeen);
+                return true;
             }
         } catch (Exception e) {
             // MMS content URI column sets differ on some builds; a bad
             // MMS query must not take the SMS leg down with it.
             fail(ch, "messages " + kind + " sync failed: " + e.getClass().getSimpleName() + " " + e.getMessage());
+            return false;
         }
     }
 
