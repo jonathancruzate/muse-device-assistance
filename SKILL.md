@@ -573,6 +573,24 @@ every recovery needed manual phone-side steps.
   Without the grant, the app logs the need at most every 6 hours and
   surfaces it on the status screen. This class **never opens an ADB
   connection and never touches pairing**.
+- **Stale-endpoint auto-cycle (v1.52.0, Jonathan's order
+  2026-12-12; installed + read-back verified on the Fold8 the same
+  night):** when wireless debugging is ON but `endpoint_at` (last
+  mDNS resolution of the phone's own `_adb-tls-connect` service)
+  is >15 min stale continuously for 3 min, the endpoint's host
+  equals the current Wi-Fi IP, LoopbackAdb is not connected (a live
+  loopback session proves adbd answers, so the fault would be
+  off-device), no shell command ran in the last 5 min, and no
+  `self_update` is installing, the bridge cycles wireless debugging
+  OFF and back ON (20 s off-hold) to force a fresh advertisement /
+  port rotation. Protections: max 3 cycles per episode (episode =
+  the stale `endpoint_at`), backoff 30/60/120 min, Wi-Fi only,
+  fail-closed without the grant or when disarmed. Success is a
+  fresh `endpoint_at` within a 10 min verify window; state rides
+  in the report's `adb.cycle` object, events log as `ADB_HEAL`.
+  Full record: project
+  `docs/v1.52.0-stale-endpoint-cycle-2026-12-12.md` and the
+  canonical skill's self-heal section.
 - **One-tap re-grant (v1.51.3, installed + proven live
   2026-12-11):** the app carries a **Grant secure settings**
   button (ADB bridge section of the status screen) that

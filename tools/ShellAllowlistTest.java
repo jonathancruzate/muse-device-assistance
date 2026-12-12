@@ -1395,6 +1395,65 @@ public class ShellAllowlistTest {
             && "".equals(CensusParser.joinRunning(CensusParser.runningNames(List.of()))),
             "v1.48 census: empty shade -> empty running list");
 
+    // ---- v1.52.0 stale-endpoint auto-cycle gate (AdbBridge.cycleGate) ----
+    // now=1_000_000_000; stale endpoint 1 h old, confirmed 10 min,
+    // all guards green -> cycle may fire.
+    long cycNow = 1_000_000_000L;
+    long cycStaleAt = cycNow - 60 * 60_000L;
+    long cycStaleSince = cycNow - 10 * 60_000L;
+    expect("".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            true, true, true, true, false, true, false,
+            cycNow, cycStaleAt, cycStaleSince, 0, 0)),
+            "v1.52 cycle: stale+confirmed+all guards green -> fire");
+    expect("endpoint_fresh".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            true, true, true, true, false, true, false,
+            cycNow, cycNow - 60_000L, cycStaleSince, 0, 0)),
+            "v1.52 cycle: fresh endpoint -> no cycle");
+    expect("unconfirmed_stale".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            true, true, true, true, false, true, false,
+            cycNow, cycStaleAt, cycNow - 60_000L, 0, 0)),
+            "v1.52 cycle: stale < confirm window -> no cycle");
+    expect("no_grant".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            true, true, false, true, false, true, false,
+            cycNow, cycStaleAt, cycStaleSince, 0, 0)),
+            "v1.52 cycle: grant missing fails closed");
+    expect("disarmed".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            true, false, true, true, false, true, false,
+            cycNow, cycStaleAt, cycStaleSince, 0, 0)),
+            "v1.52 cycle: self-heal disarmed -> no cycle");
+    expect("loopback_alive".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            true, true, true, true, true, true, false,
+            cycNow, cycStaleAt, cycStaleSince, 0, 0)),
+            "v1.52 cycle: loopback connected (adbd alive) -> no cycle");
+    expect("shell_active".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            true, true, true, true, false, false, false,
+            cycNow, cycStaleAt, cycStaleSince, 0, 0)),
+            "v1.52 cycle: shell session recent -> no cycle");
+    expect("update_installing".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            true, true, true, true, false, true, true,
+            cycNow, cycStaleAt, cycStaleSince, 0, 0)),
+            "v1.52 cycle: self_update installing -> no cycle");
+    expect("endpoint_not_current_wifi".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            true, true, true, false, false, true, false,
+            cycNow, cycStaleAt, cycStaleSince, 0, 0)),
+            "v1.52 cycle: endpoint not on current Wi-Fi -> no cycle");
+    expect("episode_cap".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            true, true, true, true, false, true, false,
+            cycNow, cycStaleAt, cycStaleSince, 3, 0)),
+            "v1.52 cycle: episode cap (3) -> no cycle");
+    expect("backoff".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            true, true, true, true, false, true, false,
+            cycNow, cycStaleAt, cycStaleSince, 1, cycNow + 60_000L)),
+            "v1.52 cycle: backoff window -> no cycle");
+    expect("not_on".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+            false, true, true, true, false, true, false,
+            cycNow, cycStaleAt, cycStaleSince, 0, 0)),
+            "v1.52 cycle: wireless off is the plain heal's job");
+    expect(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleBackoffMs(1) == 30 * 60_000L
+            && com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleBackoffMs(2) == 60 * 60_000L
+            && com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleBackoffMs(3) == 120 * 60_000L,
+            "v1.52 cycle: backoff 30/60/120 min");
+
     System.out.println(fails==0?"ALL_PASS":"FAILURES:"+fails);
   }
 }

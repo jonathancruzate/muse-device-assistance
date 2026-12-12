@@ -126,12 +126,236 @@ public final class AdbBridge {
 
     // ------------------------------------------------------------- self-heal
 
+    // ------------------------------------------------- stale-endpoint cycle
+    // v1.52.0 (Jonathan's order, 2026-12-12): the OFF heal above never
+    // fired for the 2026-12-12 outage class — wireless debugging ON,
+    // grant held, self-heal armed, yet the advertised endpoint
+    // 192.168.1.192:40629 was ~5 h stale and every external ADB attempt
+    // hit a dead listener (VM tailnet-forward proxy closed CONNECT;
+    // device "offline"). The phone cannot see the VM-side failure, so
+    // the trigger is built ONLY from on-device observables:
+    //   (1) endpoint_at — the last time mDNS resolved THIS phone's own
+    //       _adb-tls-connect advertisement. adbd re-advertises while
+    //       healthy; a healthy endpoint_at is minutes old (observed
+    //       ~105 s on a fresh report). Stale > STALE_MS means adbd
+    //       stopped advertising — the on-device shadow of a dead
+    //       listener.
+    //   (2) the stored endpoint's host must equal the CURRENT Wi-Fi
+    //       IP (we judge the current network's advertisement only).
+    //   (3) LoopbackAdb must NOT be connected: a live loopback session
+    //       proves adbd answers on that very port, so the fault is
+    //       off-device (tailnet/proxy) and cycling cannot help.
+    // Staleness must persist CONFIRM_MS across consecutive ticks
+    // before a cycle fires. The cycle itself is two ticks: write
+    // adb_wifi_enabled=0 (this tick), then the OFF branch re-enables
+    // it on a later tick once OFF_HOLD_MS has passed — the pre-existing
+    // OFF heal is the fail-safe backstop if this process dies between
+    // the two writes. Success is judged by a FRESH endpoint_at landing
+    // inside VERIFY_MS of the cycle, never by the writes themselves.
+    public static final long CYCLE_STALE_MS = 15 * 60_000L;
+    public static final long CYCLE_CONFIRM_MS = 3 * 60_000L;
+    public static final long CYCLE_SHELL_QUIET_MS = 5 * 60_000L;
+    public static final long CYCLE_OFF_HOLD_MS = 20_000L;
+    public static final long CYCLE_VERIFY_MS = 10 * 60_000L;
+    public static final int CYCLE_MAX_ATTEMPTS = 3;
+
+    /** Backoff before attempt n+1 of an episode: 30 / 60 / 120 min. */
+    public static long cycleBackoffMs(int attemptsDone) {
+        int shift = Math.max(0, Math.min(attemptsDone - 1, 3));
+        return 30 * 60_000L << shift;
+    }
+
+    /**
+     * Pure cycle gate (gate-suite tested; no Android calls). Returns ""
+     * when a cycle may fire, else the typed skip reason. Fail-closed:
+     * disarmed or missing grant returns a reason, never "".
+     */
+    public static String cycleGate(boolean on, boolean armed, boolean granted,
+            boolean endpointOnCurrentWifi, boolean loopbackConnected,
+            boolean shellQuiet, boolean updateInstalling,
+            long now, long endpointAt, long staleSince,
+            int attempts, long nextAt) {
+        if (!on) return "not_on";
+        if (!armed) return "disarmed";
+        if (!granted) return "no_grant";
+        if (!endpointOnCurrentWifi) return "endpoint_not_current_wifi";
+        if (loopbackConnected) return "loopback_alive";
+        if (!shellQuiet) return "shell_active";
+        if (updateInstalling) return "update_installing";
+        if (endpointAt > 0 && now - endpointAt <= CYCLE_STALE_MS) return "endpoint_fresh";
+        if (staleSince <= 0 || now - staleSince < CYCLE_CONFIRM_MS) return "unconfirmed_stale";
+        if (attempts >= CYCLE_MAX_ATTEMPTS) return "episode_cap";
+        if (nextAt > 0 && now < nextAt) return "backoff";
+        return "";
+    }
+
+    private static void cycleLogThrottled(Context ctx, String msg) {
+        long last = Store.getLong(ctx, Store.K_ADB_CYCLE_LAST_LOG, 0);
+        long now = System.currentTimeMillis();
+        if (now - last > 6 * 60 * 60 * 1000) {
+            Store.put(ctx, Store.K_ADB_CYCLE_LAST_LOG, now);
+            BridgeLog.log(ctx, "ADB_HEAL", "cycle: " + msg);
+        }
+    }
+
+    /** Wireless-ON branch of tick(): verify a pending cycle's outcome,
+     *  then evaluate the stale-endpoint gate. Never throws. */
+    private static void tickCycle(Context ctx) {
+        try {
+            long now = System.currentTimeMillis();
+            String stage = Store.get(ctx, Store.K_ADB_CYCLE_STAGE, "");
+            long cycleAt = Store.getLong(ctx, Store.K_ADB_CYCLE_AT, 0);
+            long endpointAt = Store.getLong(ctx, Store.K_ADB_ENDPOINT_AT, 0);
+
+            // Verify window: a fresh advertisement after the cycle is
+            // the only success proof.
+            if ("verify".equals(stage)) {
+                if (endpointAt > cycleAt) {
+                    Store.put(ctx, Store.K_ADB_CYCLE_RESULT, "recovered_fresh_endpoint");
+                    Store.put(ctx, Store.K_ADB_CYCLE_STAGE, "");
+                    Store.put(ctx, Store.K_ADB_CYCLE_ATTEMPTS, 0L);
+                    Store.put(ctx, Store.K_ADB_CYCLE_NEXT_AT, 0L);
+                    Store.put(ctx, Store.K_ADB_CYCLE_STALE_SINCE, 0L);
+                    BridgeLog.log(ctx, "ADB_HEAL", "cycle: fresh endpoint advertised after "
+                            + "cycle: " + Store.get(ctx, Store.K_ADB_ENDPOINT, "")
+                            + " (was " + Store.get(ctx, Store.K_ADB_CYCLE_ENDPOINT_BEFORE, "")
+                            + "); episode closed");
+                } else if (now - cycleAt > CYCLE_VERIFY_MS) {
+                    Store.put(ctx, Store.K_ADB_CYCLE_RESULT, "no_fresh_advertisement");
+                    Store.put(ctx, Store.K_ADB_CYCLE_STAGE, "");
+                    BridgeLog.log(ctx, "ADB_HEAL", "cycle: no fresh advertisement within "
+                            + (CYCLE_VERIFY_MS / 60000) + " min of cycle; result="
+                            + "no_fresh_advertisement (backoff/episode cap still apply)");
+                } else {
+                    return; // still verifying; do not re-trigger
+                }
+                stage = "";
+            }
+
+            // Episode identity = the stale advertisement itself; a new
+            // endpoint_at starts a new episode with a fresh cap.
+            if (Store.getLong(ctx, Store.K_ADB_CYCLE_EPISODE_AT, 0) != endpointAt) {
+                Store.put(ctx, Store.K_ADB_CYCLE_EPISODE_AT, endpointAt);
+                Store.put(ctx, Store.K_ADB_CYCLE_ATTEMPTS, 0L);
+                Store.put(ctx, Store.K_ADB_CYCLE_NEXT_AT, 0L);
+                Store.put(ctx, Store.K_ADB_CYCLE_STALE_SINCE, 0L);
+            }
+
+            boolean stale = endpointAt == 0 || now - endpointAt > CYCLE_STALE_MS;
+            long staleSince = Store.getLong(ctx, Store.K_ADB_CYCLE_STALE_SINCE, 0);
+            if (!stale) {
+                if (staleSince != 0) Store.put(ctx, Store.K_ADB_CYCLE_STALE_SINCE, 0L);
+                return;
+            }
+            if (staleSince == 0) {
+                Store.put(ctx, Store.K_ADB_CYCLE_STALE_SINCE, now);
+                staleSince = now;
+            }
+
+            String endpoint = Store.get(ctx, Store.K_ADB_ENDPOINT, "");
+            String wifi = wifiIp(ctx);
+            boolean onCurrentWifi = !wifi.isEmpty() && !endpoint.isEmpty()
+                    && wifi.equals(endpointHostOf(endpoint));
+            long shellLastAt = Store.getLong(ctx, Store.K_SHELL_LAST_AT, 0);
+            boolean shellQuiet = shellLastAt == 0 || now - shellLastAt > CYCLE_SHELL_QUIET_MS;
+            boolean updateInstalling = "installing".equals(
+                    Store.get(ctx, Store.K_UPDATE_STAGE, ""));
+            int attempts = (int) Store.getLong(ctx, Store.K_ADB_CYCLE_ATTEMPTS, 0);
+            long nextAt = Store.getLong(ctx, Store.K_ADB_CYCLE_NEXT_AT, 0);
+
+            String gate = cycleGate(true, selfHealArmed(ctx), secureSettingsGranted(ctx),
+                    onCurrentWifi, LoopbackAdb.isConnected(ctx), shellQuiet,
+                    updateInstalling, now, endpointAt, staleSince, attempts, nextAt);
+            if (!gate.isEmpty()) {
+                if ("no_grant".equals(gate) || "episode_cap".equals(gate)) {
+                    cycleLogThrottled(ctx, "endpoint stale but cycle cannot run: " + gate);
+                }
+                return;
+            }
+
+            // Fire the cycle: OFF now; the OFF branch re-enables after
+            // the hold. Bookkeeping is written BEFORE the setting so a
+            // process death mid-cycle still leaves a readable record.
+            int attempt = attempts + 1;
+            long ageMin = endpointAt == 0 ? -1 : (now - endpointAt) / 60000;
+            String reason = endpointAt == 0 ? "endpoint_never_advertised"
+                    : "endpoint_stale_" + ageMin + "m";
+            Store.put(ctx, Store.K_ADB_CYCLE_STAGE, "off_pending");
+            Store.put(ctx, Store.K_ADB_CYCLE_AT, now);
+            Store.put(ctx, Store.K_ADB_CYCLE_REASON, reason);
+            Store.put(ctx, Store.K_ADB_CYCLE_RESULT, "pending");
+            Store.put(ctx, Store.K_ADB_CYCLE_ATTEMPTS, (long) attempt);
+            Store.put(ctx, Store.K_ADB_CYCLE_TOTAL,
+                    Store.getLong(ctx, Store.K_ADB_CYCLE_TOTAL, 0) + 1);
+            Store.put(ctx, Store.K_ADB_CYCLE_ENDPOINT_BEFORE, endpoint);
+            Store.put(ctx, Store.K_ADB_CYCLE_NEXT_AT, now + cycleBackoffMs(attempt));
+            try {
+                Settings.Global.putInt(ctx.getContentResolver(), KEY_WIFI_DEBUG, 0);
+                boolean nowOn = wirelessDebuggingOn(ctx);
+                BridgeLog.log(ctx, "ADB_HEAL", "cycle: wireless debugging ON but endpoint "
+                        + "stale (" + reason + ", endpoint=" + endpoint + "); turned OFF "
+                        + "to force re-advertisement (attempt " + attempt + "/"
+                        + CYCLE_MAX_ATTEMPTS + ", now=" + nowOn + "); re-enable follows "
+                        + "after the off-hold");
+                if (nowOn) {
+                    Store.put(ctx, Store.K_ADB_CYCLE_RESULT, "off_write_failed");
+                    Store.put(ctx, Store.K_ADB_CYCLE_STAGE, "");
+                }
+            } catch (Exception e) {
+                Store.put(ctx, Store.K_ADB_CYCLE_RESULT, "off_write_failed");
+                Store.put(ctx, Store.K_ADB_CYCLE_STAGE, "");
+                BridgeLog.log(ctx, "ADB_HEAL", "cycle: OFF write failed: "
+                        + e.getClass().getSimpleName());
+            }
+        } catch (Exception e) {
+            BridgeLog.log(ctx, "ADB_HEAL", "cycle: tick failed: "
+                    + e.getClass().getSimpleName());
+        }
+    }
+
+    private static String endpointHostOf(String endpoint) {
+        int colon = endpoint == null ? -1 : endpoint.lastIndexOf(':');
+        return colon > 0 ? endpoint.substring(0, colon) : "";
+    }
+
     /** Called once per bridge cycle. Heals wireless debugging if armed
      *  and permitted; logs grant-need at most every 6 hours. */
     public static void tick(Context ctx) {
         if (DeviceProfile.isTv(ctx)) { tickTv(ctx); return; }
         boolean on = wirelessDebuggingOn(ctx);
-        if (on) return;
+        if (on) { tickCycle(ctx); return; }
+        // v1.52.0: a pending cycle's OFF phase completes here — hold
+        // the OFF long enough for adbd to fully stop, then re-enable
+        // and open the verify window. (If self-heal were disarmed
+        // mid-cycle this completion still runs: stranding wireless
+        // debugging OFF is never the safe failure.)
+        if ("off_pending".equals(Store.get(ctx, Store.K_ADB_CYCLE_STAGE, ""))) {
+            long cycleAt = Store.getLong(ctx, Store.K_ADB_CYCLE_AT, 0);
+            if (System.currentTimeMillis() - cycleAt < CYCLE_OFF_HOLD_MS) return;
+            if (!secureSettingsGranted(ctx)) {
+                Store.put(ctx, Store.K_ADB_CYCLE_RESULT, "reenable_failed");
+                Store.put(ctx, Store.K_ADB_CYCLE_STAGE, "");
+                BridgeLog.log(ctx, "ADB_HEAL", "cycle: re-enable cannot run: "
+                        + "WRITE_SECURE_SETTINGS not granted; wireless debugging "
+                        + "left OFF by the cycle — grant + heal will recover it");
+                return;
+            }
+            try {
+                Settings.Global.putInt(ctx.getContentResolver(), KEY_WIFI_DEBUG, 1);
+                boolean nowOn = wirelessDebuggingOn(ctx);
+                Store.put(ctx, Store.K_ADB_CYCLE_STAGE, nowOn ? "verify" : "");
+                Store.put(ctx, Store.K_ADB_CYCLE_RESULT, nowOn ? "pending" : "reenable_failed");
+                BridgeLog.log(ctx, "ADB_HEAL", "cycle: re-enabled wireless debugging "
+                        + "after off-hold; now=" + nowOn + "; watching for a fresh "
+                        + "advertisement");
+            } catch (Exception e) {
+                Store.put(ctx, Store.K_ADB_CYCLE_RESULT, "reenable_failed");
+                Store.put(ctx, Store.K_ADB_CYCLE_STAGE, "");
+                BridgeLog.log(ctx, "ADB_HEAL", "cycle: re-enable failed: "
+                        + e.getClass().getSimpleName());
+            }
+            return;
+        }
         if (!selfHealArmed(ctx)) return;
         if (!secureSettingsGranted(ctx)) {
             long last = Store.getLong(ctx, Store.K_ADB_HEAL_LAST_LOG, 0);
@@ -429,6 +653,18 @@ public final class AdbBridge {
             o.put("adb_connected", LoopbackAdb.isConnected(ctx));
             String eps = Store.get(ctx, Store.K_ADB_ENDPOINTS_JSON, "[]");
             o.put("endpoints", new JSONArray(eps));
+            // v1.52.0: stale-endpoint auto-cycle bookkeeping, same
+            // visibility discipline as the heal itself.
+            JSONObject cyc = new JSONObject();
+            cyc.put("stage", Store.get(ctx, Store.K_ADB_CYCLE_STAGE, ""));
+            cyc.put("last_at", Store.getLong(ctx, Store.K_ADB_CYCLE_AT, 0));
+            cyc.put("reason", Store.get(ctx, Store.K_ADB_CYCLE_REASON, ""));
+            cyc.put("result", Store.get(ctx, Store.K_ADB_CYCLE_RESULT, ""));
+            cyc.put("attempts", Store.getLong(ctx, Store.K_ADB_CYCLE_ATTEMPTS, 0));
+            cyc.put("total", Store.getLong(ctx, Store.K_ADB_CYCLE_TOTAL, 0));
+            cyc.put("endpoint_before", Store.get(ctx, Store.K_ADB_CYCLE_ENDPOINT_BEFORE, ""));
+            cyc.put("next_at", Store.getLong(ctx, Store.K_ADB_CYCLE_NEXT_AT, 0));
+            o.put("cycle", cyc);
         } catch (Exception ignored) {}
         return o;
     }

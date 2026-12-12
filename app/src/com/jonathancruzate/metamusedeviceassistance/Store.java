@@ -63,6 +63,19 @@ public final class Store {
     public static final String K_ADB_WIFI_IP = "adb_wifi_ip";
     // v1.27 lag fix (docs/lag-diagnosis-2026-11-18.md): ADB lane
     // health bookkeeping for the fail-fast gate + report visibility.
+    // v1.52.0 stale-endpoint auto-cycle (AdbBridge): wireless debugging
+    // ON but its mDNS advertisement stale — cycle off->on bookkeeping.
+    public static final String K_ADB_CYCLE_STAGE = "adb_cycle_stage";           // "" | "off_pending" | "verify"
+    public static final String K_ADB_CYCLE_AT = "adb_cycle_at";                 // epoch ms the OFF write landed
+    public static final String K_ADB_CYCLE_REASON = "adb_cycle_reason";         // e.g. endpoint_stale_312m
+    public static final String K_ADB_CYCLE_RESULT = "adb_cycle_result";         // pending|recovered_fresh_endpoint|no_fresh_advertisement|reenable_failed|off_write_failed
+    public static final String K_ADB_CYCLE_ATTEMPTS = "adb_cycle_attempts";     // attempts in the current episode
+    public static final String K_ADB_CYCLE_EPISODE_AT = "adb_cycle_episode_at"; // endpoint_at identifying the episode
+    public static final String K_ADB_CYCLE_TOTAL = "adb_cycle_total";           // cumulative cycles fired
+    public static final String K_ADB_CYCLE_STALE_SINCE = "adb_cycle_stale_since"; // first tick the current staleness was observed
+    public static final String K_ADB_CYCLE_NEXT_AT = "adb_cycle_next_at";       // backoff: earliest next attempt
+    public static final String K_ADB_CYCLE_ENDPOINT_BEFORE = "adb_cycle_endpoint_before";
+    public static final String K_ADB_CYCLE_LAST_LOG = "adb_cycle_last_log";     // throttled skip logging
     public static final String K_ADB_DOWN = "adb_down";                 // legacy: pre-v1.43 Wi-Fi loss set this; v1.43 never sets it (loopback lane)
     public static final String K_ADB_CONNECT_FAIL_AT = "adb_connect_fail_at"; // epoch ms of the last failed connect pass
     public static final String K_ADB_CONNECT_OK_AT = "adb_connect_ok_at";     // epoch ms of the last successful connect
@@ -87,6 +100,7 @@ public final class Store {
     public static final String K_ACT_PENDING_AT = "act_pending_at";
     public static final String K_ACT_PENDING_CYCLES = "act_pending_cycles";
     public static final String K_ACT_PENDING_GT_AT = "act_pending_gt_at"; // gt timestamp at fire time (v1.47.0 verify gate)
+    public static final String K_ACT_PENDING_ESCALATED = "act_pending_escalated"; // v1.51.0: the pending fire already used its wake+unlock re-fire
     public static final String K_ACT_BLOCKED_SEQ = "act_blocked_seq";
     public static final String K_ACT_BLOCKED_SIG = "act_blocked_sig";
     public static final String K_ACT_BLOCKED_REASON = "act_blocked_reason";
@@ -196,6 +210,7 @@ public final class Store {
     public static final String K_UPDATE_DETAIL = "update_detail";
     public static final String K_UPDATE_AT = "update_at";
     public static final String K_UPDATE_FROM = "update_from_code";
+    public static final String K_UPDATE_REPORT_DUE = "update_report_due"; // v1.51.0: set at the "installing" mirror; the post-update service start owes a prompt report
 
     // Phone file management (v1.24) — last files_* op's bookkeeping,
     // mirrored by FileRouter and carried in the report's
