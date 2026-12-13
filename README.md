@@ -82,3 +82,24 @@ current on-disk hash). Not installed by this handling; ready to install.
 - **Banner packaging only** (Jonathan's "Adopt" order, 2026-11-22, against the official Google TV Figma template by @tv): the v1.30.2 flat drawable + drawable-xhdpi banner is restructured into the template's legacy ladder (drawable-mdpi 160x90, hdpi 240x135, xhdpi 320x180, xxhdpi 480x270, xxxhdpi 640x360, default drawable copy kept) plus the adaptive set: `res/drawable-anydpi-v26/tv_banner.xml` with separate `@drawable/tv_banner_background` (solid #F0F2F5) and `@drawable/tv_banner_foreground` (logo + name on transparent) layers in drawable-xxxhdpi. Art unchanged ("Muse DA"); no code changes; phone behavior unchanged.
 - Built via `app/build.sh`, all guards green; every banner entry extracted from the built APK is pixel-identical to its export (0 differing px, all sizes + both layers); aapt2 badging shows the banner resolving to the anydpi adaptive XML; apksigner family cert `4dcb45fa...` unchanged. APK `Muse-Device-Assistance-1.30.3.apk`, SHA-256 `b9fb00c94a1cefe6051f9e58bba280688448cff90d5937e7a02521f645dca1f3`.
 - **Installed on the Shield TV** (`adb install -r` over v1.30.2): read-back 1.30.3 / vc44; installed base.apk hash-identical to the staged APK; leanback query resolves MainActivity. Not installed on the phone (its 1.30.1 install is owned by the parallel handling). Record: `docs/v1.30.3-tv-template-banner-2026-11-22.md`.
+
+## v1.53.1 (2026-12-13): push intake fix, mirror gate accepts http tailnet CGNAT bases
+
+- **Root cause:** the tier-2 mirror gate in `PushClient` accepted only
+  https `*.ts.net` bases. When the transport directive rotated the base
+  to `http://100.85.53.70:8123` (Home Assistant via the box reverse
+  tunnel), mirror POSTs silently stopped and pushes went
+  local-outbox-only from Dec 8, 2026 while `last_push_at` stayed fresh.
+  The HA `/device-push` endpoint also kept only counts plus last 5
+  items, queueing nothing.
+- **Fix:** `isTailnetBridgeBase` also accepts http tailnet CGNAT
+  (100.64.0.0/10) bases; cleartext stays scoped to the exact tunnel IP
+  in network_security_config.xml. Server side (outside this repo): HA
+  durable capped JSONL queues plus `GET /device-push-bulk`, drain
+  merges HA primary and box fallback, full-item ledger with OTP/PIN
+  redaction, stale-backlog guard. Record:
+  `docs/v1.53.1-push-intake-fix-2026-12-13.md`.
+- versionCode 78. APK `Muse-Device-Assistance-1.53.1.apk`, SHA-256
+  `94873767f97249fabe302e1a385dbfc4fa8129b124a04ea0bc39bffc281b4cb9`.
+  Installed on the Fold8 via ADB, dumpsys read-back 1.53.1 / code 78,
+  outbox flush verified landing in the HA queue and the ledger.

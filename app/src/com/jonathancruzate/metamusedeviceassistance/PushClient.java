@@ -76,17 +76,42 @@ public final class PushClient {
         new Thread(() -> push(app, source, items)).start();
     }
 
-    /** The tier-2 bridge form: https on a tailnet (*.ts.net) name only. */
+    /**
+     * The tier-2 bridge forms: https on a tailnet (*.ts.net) name, or
+     * http on a tailnet CGNAT address (100.64.0.0/10). The http form
+     * was added in v1.53.1 (2026-12-13): when the transport directive
+     * rotated the base to http://100.85.53.70:8123 (Home Assistant via
+     * the box reverse tunnel), the https-only gate silently stopped
+     * every mirror POST and pushes went local-only from Dec 8, while
+     * recordSuccess kept reporting the channel healthy. Cleartext is
+     * already scoped in network_security_config.xml to that exact
+     * tailnet IP; a base naming any other 100.x address will fail the
+     * POST at the platform layer and log as a mirror failure, never
+     * leak off-tailnet. Cloudflare and public bases still never POST.
+     */
     private static boolean isTailnetBridgeBase(String base) {
         if (base == null) return false;
         String b = base.trim().toLowerCase();
-        if (!b.startsWith("https://")) return false;
-        String host = b.substring("https://".length());
+        boolean https = b.startsWith("https://");
+        boolean http = b.startsWith("http://");
+        if (!https && !http) return false;
+        String host = b.substring(https ? "https://".length() : "http://".length());
         int slash = host.indexOf('/');
         if (slash >= 0) host = host.substring(0, slash);
         int colon = host.indexOf(':');
         if (colon >= 0) host = host.substring(0, colon);
-        return host.endsWith(".ts.net");
+        if (https) return host.endsWith(".ts.net");
+        String[] parts = host.split("\\.");
+        if (parts.length != 4) return false;
+        try {
+            int a = Integer.parseInt(parts[0]);
+            int c = Integer.parseInt(parts[1]);
+            Integer.parseInt(parts[2]);
+            Integer.parseInt(parts[3]);
+            return a == 100 && c >= 64 && c <= 127;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     private static boolean pushPayload(Context ctx, String source, long ts, JSONArray items) {

@@ -1963,6 +1963,27 @@ Full record: `docs/v1.11-build-report.md` + `docs/execution-2026-11-09.md` §10.
   is where the path ends today; the fleet drain sees data-channel
   items only via a tier-2 mirror. Control lanes stay on
   WorkerClient's rendezvous, untouched.
+- **Transport correction (2026-12-13, v1.53.1):** the tier-2 mirror
+  gate originally accepted only https `*.ts.net` bases. When the
+  transport directive rotated the base to
+  `http://100.85.53.70:8123` (Home Assistant via the box reverse
+  tunnel), mirrors silently stopped and pushes went local-only
+  from Dec 8, 2026 while `last_push_at` stayed fresh and
+  `last_error` stayed empty. HA's `/device-push` also kept only
+  counts + last 5 items, queueing nothing. Fixed Dec 13: the gate
+  accepts http tailnet CGNAT bases (cleartext already scoped to
+  100.85.53.70 in network_security_config.xml), HA keeps a durable
+  capped JSONL queue per source with `GET /device-push-bulk`
+  (global token) as the drain contract, and the drain merges HA
+  primary + box relay fallback. The outbox flush on update
+  re-delivers recent payloads; the processor ledger-records items
+  posted over 2 hours ago as `baseline-stale-backlog-*` with no
+  inbox/tray handoff. Ledger lines for phone-notify now carry the
+  full `item` (OTP/PIN codes redacted), which is the searchable
+  notification history behind the Notifications space. A fresh
+  `last_push_at` alone never proves server-side delivery again:
+  verify queue/ledger growth. Record:
+  `docs/v1.53.1-push-intake-fix-2026-12-13.md`.
 - **Tier 2 front UP + directive repointed (§11), self-switch
   blocked on a diagnosed cause (§14):** the Serve front answers
   at `https://vps.taila56db5.ts.net:8443` and the Worker
