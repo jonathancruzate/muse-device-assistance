@@ -343,6 +343,16 @@ public final class ShellAllowlist {
             // TakeoverUi, NEVER shell text.
             "pill_post",       // args: <text> [ttl-minutes] -> TakeoverUi message pill
             "pill_clear",      // args: none -> cancel the message pill
+            // ---- v1.53 explicit wireless-debugging cycle ----
+            // args: none -> AdbBridge.executeExplicitCycle: turn
+            // wireless debugging OFF then back ON (20 s hold) to
+            // refresh a dead external ADB endpoint, for when Muse
+            // has verified external ADB dead from the VM/PC and the
+            // phone-side observables still read healthy. No args:
+            // the template name is the whole instruction, nothing
+            // caller-supplied exists to smuggle. The executor's
+            // gate (grant/armed/update/min-interval) refuses typed.
+            "adb_cycle",
             "duo_debug_on",        // args: none -> plugin: set Duo debug flag
             "duo_debug_off",       // args: none -> plugin: clear Duo debug flag
             "duo_debug_get",       // args: none -> plugin: effective debug state
@@ -670,6 +680,10 @@ public final class ShellAllowlist {
             case "local_pair_open":
                 if (!args.isEmpty()) return nRefuse("takes no args");
                 return nAllow("local_pair_open");
+            // ---- v1.53 explicit wireless-debugging cycle ----
+            case "adb_cycle":
+                if (!args.isEmpty()) return nRefuse("takes no args");
+                return nAllow("adb_cycle");
             default:
                 return nRefuse("unknown native template");
         }

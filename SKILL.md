@@ -538,10 +538,13 @@ every recovery needed manual phone-side steps.
   **reported port** and dial the tailnet host — `adb-ensure.sh` already
   does exactly this (hardened 2026-11-03, per the calibration doc).
   Never dial a stale stored port; a changed port is normal, not a
-  failure. Known quirk: adb-ensure's fixed local forward port (14253)
-  intermittently wedges ("connect failed" while the phone is fine); a
-  forwarder on a fresh local port connects immediately (recorded
-  2026-11-03 in the Phase 2 runbook).
+  failure. adb-ensure (fixed 2026-12-13) reads the endpoint from the
+  per-device HA report (`?device=phone-6e38847f` is required; without
+  it HA returns the frozen legacy report) and forwards on a fresh
+  ephemeral local port with one retry on another fresh port, shell-
+  verified before printing the serial. The old fixed local forward
+  port (14253) wedged as a permanent offline transport; never
+  resurrect a fixed local port.
 - **PC ADB lane is PRIMARY and persistent (2026-11-21, Jonathan's
   order "find a way to persist adb connection without having to do
   this again"):** Jonathan's PC was paired to the phone's wireless
@@ -571,26 +574,48 @@ every recovery needed manual phone-side steps.
   Heals are logged (`ADB_HEAL`) and reported. A UI checkbox can disarm
   self-heal (**default ON**, separate from the Phase 2 arm switch).
   Without the grant, the app logs the need at most every 6 hours and
-  surfaces it on the status screen. This class **never opens an ADB
-  connection and never touches pairing**.
-- **Stale-endpoint auto-cycle (v1.52.0, Jonathan's order
-  2026-12-12; installed + read-back verified on the Fold8 the same
-  night):** when wireless debugging is ON but `endpoint_at` (last
-  mDNS resolution of the phone's own `_adb-tls-connect` service)
-  is >15 min stale continuously for 3 min, the endpoint's host
-  equals the current Wi-Fi IP, LoopbackAdb is not connected (a live
-  loopback session proves adbd answers, so the fault would be
-  off-device), no shell command ran in the last 5 min, and no
-  `self_update` is installing, the bridge cycles wireless debugging
-  OFF and back ON (20 s off-hold) to force a fresh advertisement /
-  port rotation. Protections: max 3 cycles per episode (episode =
-  the stale `endpoint_at`), backoff 30/60/120 min, Wi-Fi only,
-  fail-closed without the grant or when disarmed. Success is a
-  fresh `endpoint_at` within a 10 min verify window; state rides
-  in the report's `adb.cycle` object, events log as `ADB_HEAL`.
-  Full record: project
-  `docs/v1.52.0-stale-endpoint-cycle-2026-12-12.md` and the
-  canonical skill's self-heal section.
+  surfaces it on the status screen. This class never touches
+  pairing; since v1.53.0 its only ADB connection is the bounded,
+  unauthenticated CNXN probe handshake against the phone's own
+  Wi-Fi endpoint (closed before TLS/auth).
+- **Wireless-debugging auto-cycle + probe + explicit `adb_cycle`
+  (v1.53.0, Jonathan's report 2026-12-13; installed + live-proven
+  on the Fold8 the same day):** v1.52's stale-endpoint cycle had
+  NEVER fired (`adb.cycle.total` 0) because of four flaws, all
+  fixed: (1) `cycleGate` vetoed on `loopback_alive`, and LoopbackAdb
+  is connected in the normal state since v1.43, so the cycle was
+  blocked exactly when needed; loopback state is no longer a gate
+  input. (2) Pairing mDNS resolves refreshed `endpoint_at`, masking
+  a stale connect endpoint; `endpoint_at` is connect-only now.
+  (3) Nothing tested the Wi-Fi endpoint and no command could
+  request a cycle. (4) The Store `update_stage` stays `"installing"`
+  after a self_update lands (report reconciles it, Store does not),
+  so the gates read every later cycle as update-blocked forever;
+  `updateInstalling` now reconciles like the report. Three triggers
+  fire the same cycle (write `adb_wifi_enabled` 0, 20 s off-hold,
+  re-enable, 10 min fresh-endpoint verify window): **A. stale
+  advertisement** (`endpoint_at` >15 min stale continuously 3 min,
+  endpoint host == current Wi-Fi IP, suppressed by a fresh
+  successful probe, which proves the listener alive); **B. probe
+  failure** (the active probe, one bounded unauthenticated CNXN
+  handshake per tick against `wifi_ip:connect_port`, STLS/AUTH/CNXN
+  = alive, fails 3+ times spanning 3+ min against the current
+  endpoint, even when `endpoint_at` is fresh and loopback alive);
+  **C. explicit `adb_cycle`** native template (zero args, HA
+  enqueue; bypasses freshness/loopback/shell-quiet/Wi-Fi, still
+  respects grant/armed/update-installing/in-progress/episode cap/
+  10 min min-interval, typed refusals). Shared protections: max 3
+  automatic cycles per 6 h, backoff 30/60/120 min, Wi-Fi only for
+  automatic triggers, no shell command in the last 5 min, never
+  during a real self_update install, fail-closed without grant or
+  when disarmed. State rides in `adb.cycle` + `adb.probe`; events
+  log as `ADB_HEAL`. **When external ADB is dead, enqueue
+  `adb_cycle`; never ask Jonathan to manually toggle wireless
+  debugging.** Live proof 2026-12-13: explicit cycle 12:50:54 PM ET,
+  endpoint 192.168.1.192:35877 -> 192.168.1.192:40797,
+  `recovered_fresh_endpoint`, probe stls ok, external ADB shell
+  answered SM-F971U1 via adb-ensure. Record: project
+  `docs/v1.53.0-adb-cycle-fix-2026-12-13.md`.
 - **One-tap re-grant (v1.51.3, installed + proven live
   2026-12-11):** the app carries a **Grant secure settings**
   button (ADB bridge section of the status screen) that
@@ -1144,6 +1169,14 @@ long-press or the widget.
     "This was fired by voice mode. Stay quiet until you read
     the voice context, then speak first.") — existing no-arg
     firers keep working, but new fires carry the payload.
+  * **Operative fire procedure (2026-12-12):** how a voice
+    call is actually fired lives in the "Firing a voice call
+    (canonical, self-contained)" section of the
+    `local-muse-device-assistance` skill (HA service
+    `muse_device_assistance.enqueue_command`, device
+    `phone-6e38847f`, direct payload). That section is the
+    operative source; the mechanics recorded in this project
+    document are design history.
   * **Payload protocol v2 is RETIRED (2026-12-08):** the old
     prep — write the payload into `~/workspace/voice_context.md`
     AND send it to the main chat via `chat.send_message` before

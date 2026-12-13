@@ -97,7 +97,7 @@ public final class ShellBridge {
                         "refused: " + ng.refusal);
             }
             LoopbackAdb.Result r = "voice_call".equals(ng.op)
-                    ? VoiceBridge.executeCombined(ctx)
+                    ? VoiceBridge.executeCombined(ctx, ng.arg)
                     : "voice_bridge".equals(ng.op)
                     ? VoiceBridge.execute(ctx, ng.arg)
                     : ng.op.startsWith("voice_")
@@ -124,6 +124,8 @@ public final class ShellBridge {
                     ? CameraRouter.execute(ctx, ng.op, ng.arg)
                     : "unlock".equals(ng.op)
                     ? UnlockRouter.execute(ctx)
+                    : "adb_cycle".equals(ng.op)
+                    ? AdbBridge.executeExplicitCycle(ctx)
                     : "pill_post".equals(ng.op) || "pill_clear".equals(ng.op)
                     ? TakeoverUi.executePillMessage(ctx, ng.op, ng.args)
                     : NativeCommands.execute(ctx, ng.op, ng.arg);

@@ -1421,10 +1421,13 @@ public class ShellAllowlistTest {
             true, false, true, true, false, true, false,
             cycNow, cycStaleAt, cycStaleSince, 0, 0)),
             "v1.52 cycle: self-heal disarmed -> no cycle");
-    expect("loopback_alive".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
+    // v1.53: loopback state is no longer a gate input at all (it is
+    // connected in the normal state and blocked every real cycle);
+    // a fresh successful Wi-Fi probe is the listener proof instead.
+    expect("probe_ok".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
             true, true, true, true, true, true, false,
             cycNow, cycStaleAt, cycStaleSince, 0, 0)),
-            "v1.52 cycle: loopback connected (adbd alive) -> no cycle");
+            "v1.53 cycle: stale advertisement but probe-ok listener -> no cycle");
     expect("shell_active".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleGate(
             true, true, true, true, false, false, false,
             cycNow, cycStaleAt, cycStaleSince, 0, 0)),
@@ -1453,6 +1456,132 @@ public class ShellAllowlistTest {
             && com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleBackoffMs(2) == 60 * 60_000L
             && com.jonathancruzate.metamusedeviceassistance.AdbBridge.cycleBackoffMs(3) == 120 * 60_000L,
             "v1.52 cycle: backoff 30/60/120 min");
+
+
+    // ---- v1.53.0 probe + explicit cycle gates ----
+    // Probe trigger: repeated failures spanning the confirm window
+    // fire even though endpoint freshness / loopback are not inputs.
+    expect("".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeCycleGate(
+            true, true, true, true, true, false, cycNow,
+            3, cycNow - 4 * 60_000L, true, 0, 0)),
+            "v1.53 probe: 3 fails spanning 4 min -> fire");
+    expect("probe_unconfirmed".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeCycleGate(
+            true, true, true, true, true, false, cycNow,
+            2, cycNow - 10 * 60_000L, true, 0, 0)),
+            "v1.53 probe: only 2 fails -> no cycle");
+    expect("probe_unconfirmed".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeCycleGate(
+            true, true, true, true, true, false, cycNow,
+            5, cycNow - 60_000L, true, 0, 0)),
+            "v1.53 probe: fast burst inside confirm window -> no cycle (roam-safe)");
+    expect("probe_endpoint_changed".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeCycleGate(
+            true, true, true, true, true, false, cycNow,
+            3, cycNow - 4 * 60_000L, false, 0, 0)),
+            "v1.53 probe: failures against a previous endpoint -> no cycle");
+    expect("no_grant".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeCycleGate(
+            true, true, false, true, true, false, cycNow,
+            3, cycNow - 4 * 60_000L, true, 0, 0)),
+            "v1.53 probe: grant missing fails closed");
+    expect("disarmed".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeCycleGate(
+            true, false, true, true, true, false, cycNow,
+            3, cycNow - 4 * 60_000L, true, 0, 0)),
+            "v1.53 probe: disarmed -> no cycle");
+    expect("endpoint_not_current_wifi".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeCycleGate(
+            true, true, true, false, true, false, cycNow,
+            3, cycNow - 4 * 60_000L, true, 0, 0)),
+            "v1.53 probe: off current Wi-Fi -> no cycle");
+    expect("shell_active".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeCycleGate(
+            true, true, true, true, false, false, cycNow,
+            3, cycNow - 4 * 60_000L, true, 0, 0)),
+            "v1.53 probe: shell session recent -> no cycle");
+    expect("update_installing".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeCycleGate(
+            true, true, true, true, true, true, cycNow,
+            3, cycNow - 4 * 60_000L, true, 0, 0)),
+            "v1.53 probe: self_update installing -> no cycle");
+    expect("episode_cap".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeCycleGate(
+            true, true, true, true, true, false, cycNow,
+            3, cycNow - 4 * 60_000L, true, 3, 0)),
+            "v1.53 probe: episode cap (3) -> no cycle");
+    expect("backoff".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeCycleGate(
+            true, true, true, true, true, false, cycNow,
+            3, cycNow - 4 * 60_000L, true, 1, cycNow + 60_000L)),
+            "v1.53 probe: backoff window -> no cycle");
+    // Explicit adb_cycle gate: bypasses freshness/loopback by
+    // construction (not inputs); grant/armed/update/in-progress/
+    // min-interval still refuse typed.
+    expect("".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.explicitCycleGate(
+            true, true, true, false, "", cycNow, 0, 0)),
+            "v1.53 explicit: all guards green -> fire");
+    expect("".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.explicitCycleGate(
+            true, true, true, false, "", cycNow, cycNow - 11 * 60_000L, 0)),
+            "v1.53 explicit: last cycle past min-interval -> fire");
+    expect("min_interval".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.explicitCycleGate(
+            true, true, true, false, "", cycNow, cycNow - 60_000L, 0)),
+            "v1.53 explicit: inside min-interval -> refused");
+    expect("cycle_in_progress".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.explicitCycleGate(
+            true, true, true, false, "verify", cycNow, 0, 0)),
+            "v1.53 explicit: cycle already in progress -> refused");
+    expect("no_grant".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.explicitCycleGate(
+            true, true, false, false, "", cycNow, 0, 0)),
+            "v1.53 explicit: grant missing fails closed");
+    expect("disarmed".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.explicitCycleGate(
+            true, false, true, false, "", cycNow, 0, 0)),
+            "v1.53 explicit: disarmed -> refused");
+    expect("update_installing".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.explicitCycleGate(
+            true, true, true, true, "", cycNow, 0, 0)),
+            "v1.53 explicit: self_update installing -> refused");
+    expect("episode_cap".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.explicitCycleGate(
+            true, true, true, false, "", cycNow, 0, 3)),
+            "v1.53 explicit: episode cap (3) -> refused");
+    expect("not_on".equals(com.jonathancruzate.metamusedeviceassistance.AdbBridge.explicitCycleGate(
+            false, true, true, false, "", cycNow, 0, 0)),
+            "v1.53 explicit: wireless off is the plain heal's job");
+    // Probe response classification: STLS/AUTH/CNXN with valid magic
+    // are the only alive proofs.
+    expect(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeDetailOk(
+            com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeResponseDetail(
+                    0x534c5453, 0x534c5453 ^ 0xffffffff)),
+            "v1.53 probe: STLS + valid magic -> alive");
+    expect(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeDetailOk(
+            com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeResponseDetail(
+                    0x48545541, 0x48545541 ^ 0xffffffff)),
+            "v1.53 probe: AUTH + valid magic -> alive");
+    expect(com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeDetailOk(
+            com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeResponseDetail(
+                    0x4e584e43, 0x4e584e43 ^ 0xffffffff)),
+            "v1.53 probe: CNXN + valid magic -> alive");
+    expect(!com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeDetailOk(
+            com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeResponseDetail(
+                    0x534c5453, 0)),
+            "v1.53 probe: bad magic -> not alive");
+    expect(!com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeDetailOk(
+            com.jonathancruzate.metamusedeviceassistance.AdbBridge.probeResponseDetail(
+                    0x4f4b4159, 0x4f4b4159 ^ 0xffffffff)),
+            "v1.53 probe: unexpected command -> not alive");
+    // updateInstalling reconciliation: the Store stage stays
+    // "installing" after a self_update lands; only a still-running
+    // from-code with no newer package update counts as installing.
+    expect(com.jonathancruzate.metamusedeviceassistance.AdbBridge.updateInstalling(
+            "installing", 76, 76, 1000, 2000),
+            "v1.53 update: installing + same code + no update yet -> installing");
+    expect(!com.jonathancruzate.metamusedeviceassistance.AdbBridge.updateInstalling(
+            "installing", 77, 76, 1000, 2000),
+            "v1.53 update: installing mirror but new code running -> landed");
+    expect(!com.jonathancruzate.metamusedeviceassistance.AdbBridge.updateInstalling(
+            "installing", 77, 77, 3000, 2000),
+            "v1.53 update: same-version reinstall landed (lastUpdate newer)");
+    expect(!com.jonathancruzate.metamusedeviceassistance.AdbBridge.updateInstalling(
+            "installed", 77, 76, 3000, 2000),
+            "v1.53 update: installed stage -> not installing");
+    expect(!com.jonathancruzate.metamusedeviceassistance.AdbBridge.updateInstalling(
+            "", 77, -1, 0, 0),
+            "v1.53 update: no stage -> not installing");
+    // Allowlist: adb_cycle is a zero-arg native template.
+    expect(ShellAllowlist.isNativeTemplate("adb_cycle"),
+            "v1.53 adb_cycle is native template");
+    expect(ShellAllowlist.checkNative("adb_cycle", List.of()).allowed,
+            "v1.53 adb_cycle zero args allowed");
+    expect(!ShellAllowlist.checkNative("adb_cycle", List.of("now")).allowed,
+            "v1.53 adb_cycle with arg refused");
 
     System.out.println(fails==0?"ALL_PASS":"FAILURES:"+fails);
   }

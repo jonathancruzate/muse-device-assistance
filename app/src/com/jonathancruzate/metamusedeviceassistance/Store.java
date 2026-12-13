@@ -55,7 +55,7 @@ public final class Store {
 
     // ADB bridge (v1.1)
     public static final String K_ADB_ENDPOINT = "adb_endpoint";       // "ip:port" of _adb-tls-connect
-    public static final String K_ADB_ENDPOINT_AT = "adb_endpoint_at"; // epoch ms of last endpoint/pairing update
+    public static final String K_ADB_ENDPOINT_AT = "adb_endpoint_at"; // epoch ms of last CONNECT endpoint update (v1.53: pairing resolves never refresh this)
     public static final String K_ADB_ENDPOINTS_JSON = "adb_endpoints_json";
     public static final String K_ADB_PAIRING_OPEN = "adb_pairing_open";
     public static final String K_ADB_HEAL_ON = "adb_heal_on";         // self-heal armed (default true)
@@ -76,6 +76,16 @@ public final class Store {
     public static final String K_ADB_CYCLE_NEXT_AT = "adb_cycle_next_at";       // backoff: earliest next attempt
     public static final String K_ADB_CYCLE_ENDPOINT_BEFORE = "adb_cycle_endpoint_before";
     public static final String K_ADB_CYCLE_LAST_LOG = "adb_cycle_last_log";     // throttled skip logging
+    public static final String K_ADB_CYCLE_EPISODE_START = "adb_cycle_episode_start"; // v1.53: start of the 6 h auto-cycle attempt window
+    // v1.53.0 active Wi-Fi endpoint probe (AdbBridge): a bounded ADB
+    // CNXN handshake against wifi_ip:connect_port, async, persisted
+    // for the report's adb.probe object.
+    public static final String K_ADB_PROBE_AT = "adb_probe_at";               // epoch ms the last probe completed
+    public static final String K_ADB_PROBE_OK = "adb_probe_ok";               // last probe saw STLS/AUTH/CNXN
+    public static final String K_ADB_PROBE_FAILS = "adb_probe_fails";         // consecutive probe failures (current endpoint)
+    public static final String K_ADB_PROBE_FIRST_FAIL_AT = "adb_probe_first_fail_at"; // epoch ms the current failure run began
+    public static final String K_ADB_PROBE_DETAIL = "adb_probe_detail";       // typed outcome: stls|auth|cnxn|connect_refused|timeout|eof|bad_magic|unexpected_<hex>|io_<class>
+    public static final String K_ADB_PROBE_ENDPOINT = "adb_probe_endpoint";   // "ip:port" the probe state describes
     public static final String K_ADB_DOWN = "adb_down";                 // legacy: pre-v1.43 Wi-Fi loss set this; v1.43 never sets it (loopback lane)
     public static final String K_ADB_CONNECT_FAIL_AT = "adb_connect_fail_at"; // epoch ms of the last failed connect pass
     public static final String K_ADB_CONNECT_OK_AT = "adb_connect_ok_at";     // epoch ms of the last successful connect
