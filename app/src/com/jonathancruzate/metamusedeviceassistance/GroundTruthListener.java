@@ -9,6 +9,7 @@ import android.service.notification.StatusBarNotification;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Ground truth, on-device (v1.48.0 census; SOLE source since
@@ -43,6 +44,16 @@ public class GroundTruthListener extends NotificationListenerService {
      *  K_GT_AT at most this often (content CHANGES always refresh
      *  immediately via the census path). */
     static final long RECONFIRM_MS = 10 * 60 * 1000;
+
+    /** Root dedup (2026-12-14): last forwarded content per
+     *  notification key, "hash|epochMs". Apps re-post the identical
+     *  notification on internal updates and the listener re-fires
+     *  each time; forwarding every copy made duplicates the norm
+     *  downstream. Identical posted content for the same key inside
+     *  the window is suppressed; a content change always forwards. */
+    private static final ConcurrentHashMap<String, String> LAST_FORWARDED =
+            new ConcurrentHashMap<>();
+    static final long DEDUP_WINDOW_MS = 10 * 60 * 1000;
 
     @Override
     public void onListenerConnected() {
@@ -260,6 +271,38 @@ public class GroundTruthListener extends NotificationListenerService {
                         }
                         text = sb.toString();
                     }
+                }
+            }
+            // Root dedup guards (2026-12-14), silent like the loop
+            // guards above:
+            //  1. empty-content posted transients (no title, text, or
+            //     big text) are phantoms apps post before filling in;
+            //     the filled update forwards right after.
+            //  2. identical posted content for the same key inside
+            //     DEDUP_WINDOW_MS is a re-post, not a new event.
+            // Removed events always forward and clear the key, so a
+            // genuine re-post after dismissal is never suppressed.
+            String dedupKey = sbn.getKey();
+            if ("removed".equals(event)) {
+                if (dedupKey != null) LAST_FORWARDED.remove(dedupKey);
+            } else {
+                if (title.isEmpty() && text.isEmpty() && big.isEmpty()) return;
+                if (dedupKey != null) {
+                    String hash = Integer.toHexString(
+                            (title + "\u0001" + text + "\u0001" + big).hashCode());
+                    long nowMs = System.currentTimeMillis();
+                    String prev = LAST_FORWARDED.get(dedupKey);
+                    if (prev != null) {
+                        int bar = prev.lastIndexOf('|');
+                        if (bar > 0 && prev.substring(0, bar).equals(hash)) {
+                            try {
+                                long prevMs = Long.parseLong(prev.substring(bar + 1));
+                                if (nowMs - prevMs < DEDUP_WINDOW_MS) return;
+                            } catch (NumberFormatException ignored) { }
+                        }
+                    }
+                    LAST_FORWARDED.put(dedupKey, hash + "|" + nowMs);
+                    if (LAST_FORWARDED.size() > 2000) LAST_FORWARDED.clear();
                 }
             }
             org.json.JSONObject item = new org.json.JSONObject();

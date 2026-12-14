@@ -103,3 +103,24 @@ current on-disk hash). Not installed by this handling; ready to install.
   `94873767f97249fabe302e1a385dbfc4fa8129b124a04ea0bc39bffc281b4cb9`.
   Installed on the Fold8 via ADB, dumpsys read-back 1.53.1 / code 78,
   outbox flush verified landing in the HA queue and the ledger.
+
+## v1.54.1 (2026-12-14): root dedup in the notification listener
+
+- **Problem:** duplicates were created at every layer and only
+  collapsed at display time. The listener forwarded every re-post,
+  including empty-content transients; server queues replayed their
+  capped history on every drain poll.
+- **Fix:** `GroundTruthListener.forwardPush` suppresses
+  empty-content posted transients and identical posted content for
+  the same notification key inside a 10-minute window. Removed
+  events always forward and clear the key. Server side (outside
+  this repo): HA `POST /device-push-ack` watermark, drain dropped
+  the frozen box-relay fallback merge, web-push consumed by offset,
+  ledger compacted in place from 518,806 to 401,656 lines. Record:
+  `docs/v1.54.1-root-dedup-2026-12-14.md`.
+- versionCode 80. 1.54.0/code79 was a concurrent bump never
+  installed; the phone went 1.53.1/code78 to 1.54.1/code80, and the
+  build includes the v1.54.0 suite design redesign. APK
+  `Muse-Device-Assistance-1.54.1.apk`, SHA-256
+  `d5a93c6af9239819093a0837d7dbb99e75400e4f843f1aa4d2b3cbf947d8ce4b`.
+  Installed on the Fold8 via ADB, dumpsys read-back 1.54.1 / code 80.
