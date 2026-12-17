@@ -101,6 +101,6 @@ values identical across apps.
 - Muse Voice Mode Shortcut com.jonathancruzate.metamusevoicemodeshortcut, ~/workspace/muse-voice-mode-shortcut
 - Muse Widget com.jonathancruzate.metamusewidget, ~/workspace/muse-widget
 - Muse Panel com.jonathancruzate.musepanel, ~/workspace/muse-panel
-- Muse for Wear OS com.jonathancruzate.metamusewearos, ~/workspace/muse-wear-os/watch-app
+- Muse for Wear OS is DEPRECATED and deleted (retired 2026-11-09, replaced by Meta's official Wear OS app; Worker, KV, and hook deleted; source archived at ~/workspace/archive/retired-apps/muse-wear-os-retired-2026-11-09). Out of scope for suite redesigns, builds, and installs; never recreate it as part of this suite (Jonathan's correction, 2026-12-17, after it was wrongly listed here as live).
 - Muse GitHub Updater com.jonathancruzate.metamusegithubupdater, ~/workspace/github-updater
 - Essentials is a control script (~/workspace/essentials-control), not an Android app; out of scope.
