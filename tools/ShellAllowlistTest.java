@@ -556,6 +556,52 @@ public class ShellAllowlistTest {
     expect(!ShellAllowlist.checkNative("voicemail_export", List.of("x")).allowed, "voicemail_export arg refused (fixed template)");
     expect(!ShellAllowlist.check("voicemail_export", List.of()).allowed, "voicemail_export has no shell form");
 
+    // ---- v1.56.0 Muse Timeline plugin templates ----
+    // Native fixed ops routed by TimelineRouter to the Muse
+    // Timeline plugin; timeline_* (export sync) and place_*
+    // (recording/search) never alias, and none has a shell form.
+    String[] tlFixed = {"timeline_status", "timeline_export", "timeline_upload",
+            "timeline_sync", "place_status", "place_places", "place_current",
+            "place_test_webhook", "place_export", "place_start", "place_stop",
+            "app_status", "merged_status"};
+    for (String op : tlFixed) {
+        expect(ShellAllowlist.isNativeTemplate(op), op + " is native (v1.56.0)");
+        ShellAllowlist.NativeGate tlG = ShellAllowlist.checkNative(op, List.of());
+        expect(tlG.allowed && op.equals(tlG.op) && tlG.arg == null, op + " gate");
+        expect(!ShellAllowlist.checkNative(op, List.of("x")).allowed, op + " arg refused (fixed template)");
+        expect(!ShellAllowlist.check(op, List.of()).allowed, op + " has no shell form");
+    }
+    ShellAllowlist.NativeGate tlDay = ShellAllowlist.checkNative("place_day", List.of());
+    expect(tlDay.allowed && tlDay.arg == null, "place_day no-arg gate");
+    ShellAllowlist.NativeGate tlDayD = ShellAllowlist.checkNative("place_day", List.of("2026-12-16"));
+    expect(tlDayD.allowed && "2026-12-16".equals(tlDayD.arg), "place_day date gate");
+    expect(!ShellAllowlist.checkNative("place_day", List.of("16-12-2026")).allowed, "place_day bad date refused");
+    expect(!ShellAllowlist.checkNative("place_day", List.of("2026-12-16", "x")).allowed, "place_day extra arg refused");
+    ShellAllowlist.NativeGate tlRange = ShellAllowlist.checkNative("place_range",
+            List.of("2026-12-01", "2026-12-16"));
+    expect(tlRange.allowed && "2026-12-01 2026-12-16".equals(tlRange.arg), "place_range gate joins dates");
+    expect(!ShellAllowlist.checkNative("place_range", List.of("2026-12-01")).allowed, "place_range one date refused");
+    expect(!ShellAllowlist.checkNative("place_range", List.of("2026-12-01", "tomorrow")).allowed, "place_range bad date refused");
+    ShellAllowlist.NativeGate tlSearch = ShellAllowlist.checkNative("place_search",
+            Arrays.asList("Chelsea", "Market"));
+    expect(tlSearch.allowed && "Chelsea Market".equals(tlSearch.arg), "place_search label joined");
+    expect(!ShellAllowlist.checkNative("place_search", List.of()).allowed, "place_search empty refused");
+    expect(!ShellAllowlist.checkNative("place_search", List.of("a`b")).allowed, "place_search backtick refused");
+    ShellAllowlist.NativeGate tlAdd = ShellAllowlist.checkNative("place_add",
+            Arrays.asList("Home@150"));
+    expect(tlAdd.allowed && "Home@150".equals(tlAdd.arg), "place_add label+radius gate");
+    ShellAllowlist.NativeGate tlAdd2 = ShellAllowlist.checkNative("place_add",
+            Arrays.asList("Chelsea", "Market"));
+    expect(tlAdd2.allowed && "Chelsea Market".equals(tlAdd2.arg), "place_add multiword label gate");
+    expect(!ShellAllowlist.checkNative("place_add", List.of()).allowed, "place_add empty refused");
+    expect(!ShellAllowlist.checkNative("place_add", List.of("Home;rm")).allowed, "place_add shell char refused");
+    ShellAllowlist.NativeGate tlDel = ShellAllowlist.checkNative("place_delete", List.of("42"));
+    expect(tlDel.allowed && "42".equals(tlDel.arg), "place_delete id gate");
+    expect(!ShellAllowlist.checkNative("place_delete", List.of("Home")).allowed, "place_delete label refused");
+    expect(!ShellAllowlist.checkNative("place_delete", List.of()).allowed, "place_delete empty refused");
+    expect(!ShellAllowlist.isNativeTemplate("timeline_wipe"), "timeline_wipe is not a template");
+    expect(!ShellAllowlist.checkNative("place_wipe", List.of()).allowed, "place_wipe refused (not in contract)");
+
     // ---- v1.27 nativized intent-shaped templates ----
     // The templates are native now (isNativeTemplate routes them),
     // gated by checkNative with the SAME validators as the shell

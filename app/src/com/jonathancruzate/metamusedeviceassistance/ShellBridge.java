@@ -106,6 +106,8 @@ public final class ShellBridge {
                     ? BudsRouter.execute(ctx, ng.op, ng.arg)
                     : ng.op.startsWith("duo_")
                     ? DuoRouter.execute(ctx, ng.op, ng.arg)
+                    : TimelineRouter.isTimelineOp(ng.op)
+                    ? TimelineRouter.execute(ctx, ng.op, ng.arg)
                     : "wear_install".equals(ng.op)
                     ? WearInstallRouter.execute(ctx, ng.args)
                     : "self_update".equals(ng.op)

@@ -85,6 +85,16 @@ public final class ShellAllowlist {
     // lens facing, a fixed two-word vocabulary.
     private static final Pattern CAMERA_FACING = Pattern.compile(
             "^(rear|front)$");
+    // v1.56.0 Muse Timeline plugin routing validators
+    // (checkTimeline). Dates are the plugin contract's local-day
+    // shape; place_delete takes the plugin's numeric place id;
+    // place_add's optional radius rides after '@' in the label.
+    private static final Pattern ISO_DATE = Pattern.compile(
+            "^\\d{4}-\\d{2}-\\d{2}$");
+    private static final Pattern PLACE_ID = Pattern.compile(
+            "^\\d{1,10}$");
+    private static final Pattern PLACE_LABEL = Pattern.compile(
+            "^[A-Za-z0-9][A-Za-z0-9 .,'\\-]{0,79}(@\\d{1,5})?$");
     // STREAM_MUSIC range on this device, proven 2026-11-08 via
     // `cmd media_session volume --stream 3 --get` ("range [0..15]").
     private static final int MEDIA_VOL_MAX = 15;
@@ -334,7 +344,7 @@ public final class ShellAllowlist {
             "camera_snap",     // args: [rear|front] (default rear) -> one JPEG via the relay
             // ---- v1.45 pill messages ----
             // pill_post posts a free-standing promoted Live
-            // Update carrying one short message from Stef (the
+            // Update carrying one short message from Muse (the
             // message pill, TakeoverUi MSG_NOTIF_ID — a separate
             // notification from the takeover session pill),
             // auto-clearing after its TTL; pill_clear cancels
@@ -357,6 +367,33 @@ public final class ShellAllowlist {
             "duo_debug_off",       // args: none -> plugin: clear Duo debug flag
             "duo_debug_get",       // args: none -> plugin: effective debug state
             "duo_panels_get",      // args: none -> plugin: read panels prop (read-only)
+            // ---- v1.56.0 Muse Timeline plugin routing ----
+            // One plugin app, two namespaces that never alias:
+            // timeline_* is Google Maps Timeline export sync,
+            // place_* is on-device stops/trips recording + search,
+            // app_status/merged_status report both halves. Ops are
+            // executed by TimelineRouter, never as shell. Gated by
+            // the dedicated checkTimeline() validator: place_search
+            // and place_add carry free-text labels hygiene() would
+            // ban, and those values NEVER become shell text.
+            "timeline_status",     // args: none -> plugin export coverage read
+            "timeline_export",     // args: none -> plugin drives Google export UI
+            "timeline_upload",     // args: none -> plugin uploads newest export
+            "timeline_sync",       // args: none -> plugin export + upload
+            "place_status",        // args: none -> plugin recording state
+            "place_day",           // args: [yyyy-MM-dd] -> plugin stops/trips that day
+            "place_range",         // args: <yyyy-MM-dd> <yyyy-MM-dd>
+            "place_search",        // args: <text...> -> plugin label search
+            "place_places",        // args: none -> plugin labeled places
+            "place_current",       // args: none -> plugin last recorded position
+            "place_add",           // args: <label[@radius_m]...> at last fix
+            "place_delete",        // args: <id>
+            "place_test_webhook",  // args: none -> plugin test event
+            "place_export",        // args: none -> plugin writes app export file
+            "place_start",         // args: none -> plugin starts recording
+            "place_stop",          // args: none -> plugin stops recording
+            "app_status",          // args: none -> plugin both halves
+            "merged_status",       // args: none -> alias of app_status
     };
 
     public static boolean isNativeTemplate(String template) {
@@ -505,6 +542,17 @@ public final class ShellAllowlist {
         if ("pill_clear".equals(template)) {
             if (!args.isEmpty()) return nRefuse("takes no args");
             return nAllow("pill_clear");
+        }
+        // v1.56.0: Muse Timeline plugin ops are gated by their OWN
+        // validator, before shared hygiene(), in the house pattern:
+        // place_search / place_add carry free-text labels hygiene()
+        // bans, and every value here is a typed plugin argument
+        // consumed by TimelineRouter, NEVER shell text.
+        // checkTimeline() re-implements the protections that matter:
+        // exact op set, per-op arity, date/id/label shapes, length
+        // caps, no control characters, no quote/backtick/backslash.
+        if (TimelineRouter.isTimelineOp(template)) {
+            return checkTimeline(template, args);
         }
         String bad = hygiene(args);
         if (bad != null) return nRefuse(bad);
@@ -719,6 +767,92 @@ public final class ShellAllowlist {
             return new NativeGate(true, "camera_snap", null, args.get(0));
         }
         return nRefuse("needs [rear|front]");
+    }
+
+    /**
+     * The Muse Timeline plugin gate (v1.56.0): the exact op set of
+     * the plugin contract (TimelineRouter.isTimelineOp), each with
+     * its own arity and arg shape. timeline_* (Google export sync)
+     * and place_* (recording/search) never alias; the op name is
+     * the whole instruction for the fixed ops. The single plugin
+     * argument rides NativeGate.arg as a typed value consumed by
+     * TimelineRouter — it is never shell text. Free-text slots
+     * (place_search, place_add) join their words with single
+     * spaces under length caps and a label charset; dates and ids
+     * are shape-checked here, semantics stay in the plugin.
+     */
+    private static NativeGate checkTimeline(String template, List<String> args) {
+        switch (template) {
+            case "timeline_status":
+            case "timeline_export":
+            case "timeline_upload":
+            case "timeline_sync":
+            case "place_status":
+            case "place_places":
+            case "place_current":
+            case "place_test_webhook":
+            case "place_export":
+            case "place_start":
+            case "place_stop":
+            case "app_status":
+            case "merged_status":
+                if (!args.isEmpty()) return nRefuse("takes no args");
+                return nAllow(template);
+            case "place_day":
+                if (args.isEmpty()) return nAllow(template);
+                if (args.size() == 1 && ok(ISO_DATE, args.get(0))) {
+                    return new NativeGate(true, template, null, args.get(0));
+                }
+                return nRefuse("needs [yyyy-MM-dd]");
+            case "place_range":
+                if (args.size() == 2 && ok(ISO_DATE, args.get(0))
+                        && ok(ISO_DATE, args.get(1))) {
+                    return new NativeGate(true, template, null,
+                            args.get(0) + " " + args.get(1));
+                }
+                return nRefuse("needs <yyyy-MM-dd> <yyyy-MM-dd>");
+            case "place_delete":
+                if (args.size() == 1 && ok(PLACE_ID, args.get(0))) {
+                    return new NativeGate(true, template, null, args.get(0));
+                }
+                return nRefuse("needs <id>");
+            case "place_search": {
+                String text = joinTimelineText(args);
+                if (text == null) return nRefuse("needs <text...>");
+                return new NativeGate(true, template, null, text);
+            }
+            case "place_add": {
+                String label = joinTimelineText(args);
+                if (label == null || !ok(PLACE_LABEL, label)) {
+                    return nRefuse("needs <label[@radius_m]>");
+                }
+                return new NativeGate(true, template, null, label);
+            }
+            default:
+                return nRefuse("unknown timeline op");
+        }
+    }
+
+    /** Join free-text words for a Timeline plugin arg: 1..8 words,
+     *  each 1..64 chars, joined at most 256 chars, no control
+     *  characters, no quote/backtick/backslash. Null when invalid. */
+    private static String joinTimelineText(List<String> args) {
+        if (args.isEmpty() || args.size() > 8) return null;
+        StringBuilder sb = new StringBuilder();
+        for (String a : args) {
+            if (a == null || a.isEmpty() || a.length() > 64) return null;
+            for (int i = 0; i < a.length(); i++) {
+                char c = a.charAt(i);
+                if (c < 0x20 || c == 0x7F || c == '"' || c == '`'
+                        || c == '\\') {
+                    return null;
+                }
+            }
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(a);
+        }
+        if (sb.length() > 256) return null;
+        return sb.toString();
     }
 
     /**

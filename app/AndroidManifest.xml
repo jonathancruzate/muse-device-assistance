@@ -15,6 +15,10 @@
          guarded by its own signature-level COMMANDS permission;
          this host holds it by family signature. -->
     <uses-permission android:name="com.jonathancruzate.metamuseduo.permission.COMMANDS" />
+    <!-- v1.56.0: the Muse Timeline plugin's command endpoint is
+         guarded by its own signature-level COMMANDS permission;
+         this host holds it by family signature. -->
+    <uses-permission android:name="com.jonathancruzate.metamusetimeline.permission.COMMANDS" />
 
     <!-- Muse Device Assistance (originally Muse Phone Bridge): the
          phone-side control plane that complements
@@ -254,6 +258,10 @@
         <!-- v1.31.0 plugin bus: Duo plugin results, same
              PendingIntent discipline as BudsResultReceiver. -->
         <receiver android:name=".DuoResultReceiver" android:exported="false" />
+
+        <!-- v1.56.0 plugin bus: Muse Timeline plugin results, same
+             PendingIntent discipline as BudsResultReceiver. -->
+        <receiver android:name=".TimelineResultReceiver" android:exported="false" />
 
         <!-- v1.31.0: the generic plugin voice endpoint. Exported
              (plugins are other apps) but the PLUGIN_VOICE

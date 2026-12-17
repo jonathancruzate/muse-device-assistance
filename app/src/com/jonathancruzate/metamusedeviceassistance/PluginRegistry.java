@@ -9,8 +9,11 @@ import android.net.Uri;
 /**
  * PluginRegistry — the host's registry of Device Assistance
  * plugins (v1.31.0). Plugins are separate apps that register a
- * command namespace with this host (buds, duo); the host routes by
- * namespace and never interprets plugin semantics.
+ * command namespace with this host (buds, duo, timeline); the host
+ * routes by namespace and never interprets plugin semantics.
+ * Muse Timeline joined in v1.56.0 (Jonathan's order 2026-12-16,
+ * "Register it first"): it had shipped as a plugin with no
+ * registry entry, so it never appeared in the Plugins section.
  *
  * Standing plugin rules (Jonathan, 2026-11-22):
  *  - A plugin carries NO launcher activity and never appears in
@@ -52,6 +55,12 @@ public final class PluginRegistry {
                     BudsRouter.PLUGIN_PKG,
                     "com.jonathancruzate.metamusebuds.MainActivity",
                     "Galaxy Buds control over Samsung's SPP protocol."),
+            new Plugin("timeline", "Muse Timeline",
+                    TimelineRouter.PLUGIN_PKG,
+                    "com.jonathancruzate.metamusetimeline.MainActivity",
+                    "Records stops and trips on-device, labels places, "
+                            + "fires arrival/departure webhooks, and syncs "
+                            + "Google Maps Timeline exports."),
     };
 
     /** "1.0.0 (code 1)" or null when not installed. */
