@@ -12,10 +12,12 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.service.notification.StatusBarNotification;
 import android.view.View;
 
 import org.json.JSONObject;
@@ -48,8 +50,8 @@ import java.util.concurrent.TimeUnit;
  *    active.
  *
  * 2. The live pill. An ongoing notification (id 7413, channel
- *    "takeover") that says in plain words what Stef is doing right
- *    now ("Stef is tapping in Kindle", "Stef is reading the
+ *    "takeover") that says in plain words what Muse is doing right
+ *    now ("Muse is tapping in Kindle", "Muse is reading the
  *    screen"). On Android 16+ it is built as a Live Update:
  *    Notification.ProgressStyle + setRequestPromotedOngoing(true)
  *    (both applied reflectively — this project compiles against
@@ -91,7 +93,7 @@ import java.util.concurrent.TimeUnit;
  *    (Jonathan's grant, 2026-12-04: "You can use this to send me
  *    messages throughout the day too"). The pill_post / pill_clear
  *    templates post a promoted Live Update carrying one short
- *    message from Stef under its OWN notification id
+ *    message from Muse under its OWN notification id
  *    (MSG_NOTIF_ID), with the takeover pill's exact styling,
  *    auto-clearing after a TTL (default 30 min, clamped 1..240).
  *    It is NOT tied to a takeover session: a session starting or
@@ -100,6 +102,19 @@ import java.util.concurrent.TimeUnit;
  *    daytime messages; never in Night mode; one message per
  *    matter; it does not replace chat for anything needing a
  *    reply.
+ *
+ * v1.55.0 (Jonathan's bug report, 2026-12-16: "sometimes fails
+ *    to use live activity and Stef is hard coded instead of just
+ *    Muse in the pill"): pill-facing name is "Muse" everywhere
+ *    (title, action lines, channel name, short critical text);
+ *    the channel migrates off the user-locked-LOW legacy
+ *    "takeover" id (ensureChannel); setShortCriticalText uses
+ *    the real String signature plus the extra directly; the
+ *    posted notification is read back (actual promoted flag,
+ *    promotable characteristics, channel importance, critical
+ *    text) into snapshot()/statusText() always; idle timeout
+ *    45 s -> 180 s; identical reposts deduped for 10 s. Record:
+ *    docs/v1.55.0-live-activity-pill-fix-2026-12-16.md.
  *
  * Session model: a session begins at the first screen action (any
  * input, a shot, or a stream start) and ends on screen_stop /
@@ -113,8 +128,19 @@ public final class TakeoverUi {
     private TakeoverUi() {}
 
     /** Idle gap after which a takeover session (and its pill +
-     *  overlay) ends on its own. */
-    public static final long IDLE_TIMEOUT_MS = 45_000;
+     *  overlay) ends on its own. v1.55.0: 45 s -> 180 s. An agent
+     *  loop (shot -> model thinking -> next tap) routinely gaps
+     *  past 45 s, so the pill vanished mid-task and the next
+     *  action restarted the session from nothing: Jonathan's
+     *  2026-12-16 "sometimes fails to use live activity". Three
+     *  minutes covers thinking gaps; screen_stop / stream end
+     *  still end the session immediately. */
+    public static final long IDLE_TIMEOUT_MS = 180_000;
+    /** v1.55.0: identical takeover text re-posted inside this
+     *  window is deduped (the idle timer still extends). Rapid
+     *  identical re-notifies (repeated shots) churn the Now Bar /
+     *  status chip and can hit notification update throttling. */
+    public static final long REPOST_DEDUPE_MS = 10_000;
     /** A shot re-marks the last action point when it is this fresh,
      *  so the frame Muse reads shows where the last action landed
      *  even if the live ripple already faded. */
@@ -125,7 +151,29 @@ public final class TakeoverUi {
      *  from the takeover pill's NOTIF_ID so the two surfaces never
      *  clobber each other (gate-pinned). */
     public static final int MSG_NOTIF_ID = 7414;
-    private static final String CHANNEL = "takeover";
+    /** Legacy channel id (through v1.54.1). On the Fold8 its
+     *  importance was user-locked at LOW (2) under a requested
+     *  DEFAULT (3): Android never raises a user-locked channel
+     *  importance, so recreating it on every post changed
+     *  nothing and the pill ranked as LOW, intermittently losing
+     *  the Now Bar / status chip (diagnosed 2026-12-16). v1.55.0
+     *  migrates to a fresh id and deletes this one; it is never
+     *  recreated (recreating a deleted id restores its old
+     *  user settings). */
+    private static final String LEGACY_CHANNEL = "takeover";
+    /** v1.55.0 channel candidates, in preference order. The first
+     *  absent or importance >= DEFAULT candidate wins; a degraded
+     *  candidate is skipped, never deleted (deleting + recreating
+     *  an id restores the degraded user settings). */
+    public static final String[] CHANNEL_CANDIDATES = {
+            "takeover_v2", "takeover_v3", "takeover_v4", "takeover_v5"};
+    /** The pill channel's user-visible name (gate-pinned). */
+    public static final String CHANNEL_NAME = "Muse is driving";
+    /** The takeover pill's title (gate-pinned). */
+    public static final String TAKEOVER_TITLE = "Muse is driving this phone";
+    /** Short critical text shown in the status-bar chip
+     *  (gate-pinned): just "Muse", the tooling name. */
+    public static final String SHORT_CRITICAL_TEXT = "Muse";
     /** v1.44.1: the Live Update accent color, Muse blue (the lead
      *  color of the Muse brand gradient). Through v1.44.0 the pill
      *  tinted the takeover pink 0xFFE85A8C. */
@@ -136,7 +184,7 @@ public final class TakeoverUi {
     public static final int PILL_TTL_MIN_MIN = 1;
     public static final int PILL_TTL_MAX_MIN = 240;
     /** The message pill's title: the sender, in one word. */
-    public static final String MSG_TITLE = "Stef";
+    public static final String MSG_TITLE = "Muse"; // v1.55.0: was "Stef" (gate-pinned)
     private static final long TAP_LIFE_MS = 1200;
     private static final long SWIPE_FADE_MS = 500;
 
@@ -165,6 +213,18 @@ public final class TakeoverUi {
     private static volatile int promoNowBarGate = -1;
     private static volatile String promoFailure = "";
     private static volatile String promoLoggedKey = "";
+    // v1.55.0: channel + posted-notification read-back. Through
+    // v1.54.1 the verdict was inferred from inputs only and never
+    // read back from the posted notification, so a LOW channel
+    // and a missing short critical text were invisible remotely.
+    private static volatile String promoChannelId = "";
+    private static volatile int promoChannelImportance = -1;
+    private static volatile Boolean promoActualPromoted = null;
+    private static volatile Boolean promoPromotable = null;
+    private static volatile String promoCriticalVia = "";
+    private static volatile String promoCriticalReadback = "";
+    private static volatile String lastTakeoverPostedText = "";
+    private static volatile long lastTakeoverPostedAt = 0;
 
     // ---- message pill state (v1.45.0; independent of the session
     // state above: a takeover session starting or ending never
@@ -202,28 +262,28 @@ public final class TakeoverUi {
         switch (kind) {
             case "tap":
             case "find_tap":
-                base = "Stef is tapping";
+                base = "Muse is tapping";
                 break;
             case "swipe":
-                base = "Stef is swiping";
+                base = "Muse is swiping";
                 break;
             case "text":
-                base = "Stef is typing";
+                base = "Muse is typing";
                 break;
             case "read":
-                base = "Stef is reading the screen";
+                base = "Muse is reading the screen";
                 break;
             case "viewing":
-                base = "Stef is viewing this screen";
+                base = "Muse is viewing this screen";
                 break;
             case "begin":
-                base = "Stef is taking over this screen";
+                base = "Muse is taking over this screen";
                 break;
             case "key":
                 base = keyText(keyName);
                 break;
             default:
-                base = "Stef is driving this phone";
+                base = "Muse is driving this phone";
                 break;
         }
         if (appLabel != null && !appLabel.isEmpty()
@@ -235,15 +295,15 @@ public final class TakeoverUi {
     }
 
     private static String keyText(String name) {
-        if (name == null) return "Stef is driving this phone";
+        if (name == null) return "Muse is driving this phone";
         switch (name) {
-            case "back": return "Stef went back";
-            case "home": return "Stef went home";
-            case "recents": return "Stef opened recents";
-            case "notifications": return "Stef opened notifications";
-            case "quick_settings": return "Stef opened quick settings";
-            case "lock": return "Stef locked the screen";
-            default: return "Stef is driving this phone";
+            case "back": return "Muse went back";
+            case "home": return "Muse went home";
+            case "recents": return "Muse opened recents";
+            case "notifications": return "Muse opened notifications";
+            case "quick_settings": return "Muse opened quick settings";
+            case "lock": return "Muse locked the screen";
+            default: return "Muse is driving this phone";
         }
     }
 
@@ -276,6 +336,46 @@ public final class TakeoverUi {
         if (text == null) return "";
         if (text.length() <= PILL_TEXT_MAX) return text;
         return text.substring(0, PILL_TEXT_MAX - 3) + "...";
+    }
+
+    /** Pure (v1.55.0): pick the pill channel candidate index.
+     *  importances[i] is candidate i's current importance, or -1
+     *  when the channel does not exist yet. First absent or
+     *  >= DEFAULT (3) candidate wins; when every candidate is
+     *  degraded, the least-degraded one is the last resort. */
+    public static int channelChoice(int[] importances) {
+        int best = 0;
+        for (int i = 0; i < importances.length; i++) {
+            if (importances[i] < 0
+                    || importances[i] >= NotificationManager.IMPORTANCE_DEFAULT) {
+                return i;
+            }
+            if (importances[i] > importances[best]) best = i;
+        }
+        return best;
+    }
+
+    /** Pure (v1.55.0): label for a channel importance value. */
+    public static String importanceLabel(int importance) {
+        switch (importance) {
+            case NotificationManager.IMPORTANCE_NONE: return "none";
+            case NotificationManager.IMPORTANCE_MIN: return "min";
+            case NotificationManager.IMPORTANCE_LOW: return "low";
+            case NotificationManager.IMPORTANCE_DEFAULT: return "default";
+            case NotificationManager.IMPORTANCE_HIGH: return "high";
+            default: return "unknown(" + importance + ")";
+        }
+    }
+
+    /** Pure (v1.55.0): should this takeover text actually
+     *  re-notify, or is it an identical repost inside the dedupe
+     *  window? A changed line always posts; so does the first
+     *  post of a session (lastPostedAt == 0). */
+    public static boolean shouldRepost(String lastText, long lastPostedAt,
+                                       String text, long now) {
+        if (lastPostedAt <= 0) return true;
+        if (text == null || !text.equals(lastText)) return true;
+        return now - lastPostedAt >= REPOST_DEDUPE_MS;
     }
 
     // ---- promotion logic (pure halves are gate-suite tested) -------
@@ -400,6 +500,13 @@ public final class TakeoverUi {
         if (!"not_posted".equals(promoState)) {
             s += " · last pill: " + promoState;
         }
+        if (!promoChannelId.isEmpty()) {
+            s += " · channel: " + promoChannelId + "/"
+                    + importanceLabel(promoChannelImportance);
+        }
+        if (promoActualPromoted != null) {
+            s += " · actual promoted flag: " + promoActualPromoted;
+        }
         return s;
     }
 
@@ -458,7 +565,7 @@ public final class TakeoverUi {
         onAction(ctx, "text", null);
     }
 
-    /** screen_shot: the pill says Stef is reading; the session
+    /** screen_shot: the pill says Muse is reading; the session
      *  counts a shot as activity like any other action. */
     public static void onRead(Context ctx) {
         onAction(ctx, "read", null);
@@ -548,6 +655,8 @@ public final class TakeoverUi {
         sessionActive = false;
         sessionStartedAt = 0;
         lastText = "";
+        lastTakeoverPostedText = "";
+        lastTakeoverPostedAt = 0;
         detachOverlayInternal();
         Context c = lastCtx;
         if (c != null) {
@@ -648,6 +757,38 @@ public final class TakeoverUi {
     }
 
     /**
+     * v1.55.0: resolve (creating if needed) a pill channel whose
+     * importance is at least DEFAULT, and retire the legacy
+     * "takeover" channel. Android never raises a user-locked
+     * importance and recreating a deleted id restores its old
+     * settings, so the only reliable repair for a degraded
+     * channel is a fresh id. The chosen id + read-back importance
+     * are recorded for snapshot()/statusText(). DEFAULT, not
+     * HIGH: the pill is ongoing status, and HIGH would peek on
+     * posts; promotion, not importance, is what surfaces it.
+     */
+    private static String ensureChannel(NotificationManager nm) {
+        int[] importances = new int[CHANNEL_CANDIDATES.length];
+        for (int i = 0; i < CHANNEL_CANDIDATES.length; i++) {
+            NotificationChannel existing =
+                    nm.getNotificationChannel(CHANNEL_CANDIDATES[i]);
+            importances[i] = existing == null ? -1 : existing.getImportance();
+        }
+        String id = CHANNEL_CANDIDATES[channelChoice(importances)];
+        NotificationChannel ch = new NotificationChannel(
+                id, CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT);
+        ch.setSound(null, null);
+        ch.setDescription("Live status while Muse drives this phone");
+        nm.createNotificationChannel(ch);
+        NotificationChannel readBack = nm.getNotificationChannel(id);
+        promoChannelId = id;
+        promoChannelImportance = readBack == null ? -1 : readBack.getImportance();
+        try { nm.deleteNotificationChannel(LEGACY_CHANNEL); }
+        catch (Exception ignored) {}
+        return id;
+    }
+
+    /**
      * The ONE construction path for both pills (the takeover pill
      * and the v1.45.0 message pill): same channel, same styling,
      * same promotion machinery — the two surfaces differ only in
@@ -665,14 +806,11 @@ public final class TakeoverUi {
         NotificationManager nm = (NotificationManager)
                 app.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return null;
-        NotificationChannel ch = new NotificationChannel(
-                CHANNEL, "Stef is driving", NotificationManager.IMPORTANCE_DEFAULT);
-        ch.setSound(null, null);
-        ch.setDescription("Live status while Muse drives this phone");
-        nm.createNotificationChannel(ch);
+        String channelId = ensureChannel(nm);
         promoStyleOk = false;
         promoRequestOk = false;
         promoCriticalOk = false;
+        promoCriticalVia = "";
         promoStyledOk = false;
         promoFailure = "";
         promoPermGranted = promotedPermissionGranted(app);
@@ -682,7 +820,7 @@ public final class TakeoverUi {
         Intent open = new Intent(app, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(app, requestCode, open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification.Builder b = new Notification.Builder(app, CHANNEL)
+        Notification.Builder b = new Notification.Builder(app, channelId)
                 .setSmallIcon(statIcon(app))
                 .setContentTitle(title)
                 .setContentText(text)
@@ -705,14 +843,22 @@ public final class TakeoverUi {
 
     private static void postPill(Context app, String text) {
         try {
+            long now = System.currentTimeMillis();
+            if (!shouldRepost(lastTakeoverPostedText, lastTakeoverPostedAt,
+                              text, now)) {
+                return; // identical line, still live; idle timer already extended
+            }
             NotificationManager nm = (NotificationManager)
                     app.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
             Notification n = buildPillNotification(
-                    app, "Stef is driving this phone", text, NOTIF_ID);
+                    app, TAKEOVER_TITLE, text, NOTIF_ID);
             if (n == null) return;
             nm.notify(NOTIF_ID, n);
+            lastTakeoverPostedText = text;
+            lastTakeoverPostedAt = now;
             recordPromotionVerdict(app);
+            verifyPosted(app, NOTIF_ID);
         } catch (Exception e) {
             BridgeLog.log(app, "SCREEN", "takeover pill failed: "
                     + e.getClass().getSimpleName() + " " + e.getMessage());
@@ -725,7 +871,9 @@ public final class TakeoverUi {
         String state = promotionState(Build.VERSION.SDK_INT,
                 promoPermGranted, promoCanPost, promoStyleOk, promoRequestOk);
         promoState = state;
-        String key = state + "|" + promoFailure + "|" + promoNowBarGate;
+        String key = state + "|" + promoFailure + "|" + promoNowBarGate
+                + "|" + promoChannelId + "|" + promoChannelImportance
+                + "|" + promoActualPromoted + "|" + promoCriticalVia;
         if (!key.equals(promoLoggedKey)) {
             promoLoggedKey = key;
             BridgeLog.log(app, "SCREEN", "promotion state=" + state
@@ -736,14 +884,89 @@ public final class TakeoverUi {
                     + " request=" + promoRequestOk
                     + " critical=" + promoCriticalOk
                     + " styled=" + promoStyledOk
+                    + " critical_via=" + promoCriticalVia
+                    + " channel=" + promoChannelId + "/"
+                    + importanceLabel(promoChannelImportance)
+                    + " actual_promoted=" + promoActualPromoted
+                    + " promotable=" + promoPromotable
                     + " nowbar_gate=" + nowBarGateLabel(promoNowBarGate)
                     + (promoFailure.isEmpty() ? "" : " failure=" + promoFailure));
         }
     }
 
+    /**
+     * v1.55.0: read the POSTED notification back and record what
+     * the platform actually did: FLAG_PROMOTED_ONGOING,
+     * hasPromotableCharacteristics(), the channel importance it
+     * landed on, and the short critical text extra. Immediate
+     * read plus one settled re-read at 1.5 s (notify is async
+     * into NotificationManagerService); only the settled read may
+     * downgrade the verdict to posted_not_promoted.
+     */
+    private static void verifyPosted(Context app, int notifId) {
+        readBackOnce(app, notifId, false);
+        Handler h = ui;
+        if (h != null) {
+            h.postDelayed(() -> {
+                boolean stillWanted = notifId == MSG_NOTIF_ID
+                        ? msgActive : sessionActive;
+                if (stillWanted) readBackOnce(app, notifId, true);
+            }, 1500);
+        }
+    }
+
+    private static void readBackOnce(Context app, int notifId, boolean settled) {
+        try {
+            NotificationManager nm = (NotificationManager)
+                    app.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            for (StatusBarNotification sbn : nm.getActiveNotifications()) {
+                if (sbn.getId() != notifId) continue;
+                Notification n = sbn.getNotification();
+                if (n == null) return;
+                try {
+                    int flag = Notification.class
+                            .getField("FLAG_PROMOTED_ONGOING").getInt(null);
+                    promoActualPromoted = (n.flags & flag) != 0;
+                } catch (Exception e) {
+                    promoActualPromoted = null;
+                }
+                try {
+                    Object r = Notification.class
+                            .getMethod("hasPromotableCharacteristics").invoke(n);
+                    promoPromotable = (r instanceof Boolean) ? (Boolean) r : null;
+                } catch (Exception e) {
+                    promoPromotable = null;
+                }
+                try {
+                    NotificationChannel ch =
+                            nm.getNotificationChannel(n.getChannelId());
+                    if (ch != null) {
+                        promoChannelId = ch.getId();
+                        promoChannelImportance = ch.getImportance();
+                    }
+                } catch (Exception ignored) {}
+                try {
+                    CharSequence crit = n.extras == null ? null
+                            : n.extras.getCharSequence("android.shortCriticalText");
+                    promoCriticalReadback = crit == null ? "" : crit.toString();
+                } catch (Exception ignored) {}
+                if (settled && Boolean.FALSE.equals(promoActualPromoted)
+                        && "promoted".equals(promoState)) {
+                    promoState = "posted_not_promoted";
+                } else if (Boolean.TRUE.equals(promoActualPromoted)
+                        && "posted_not_promoted".equals(promoState)) {
+                    promoState = "promoted";
+                }
+                recordPromotionVerdict(app);
+                return;
+            }
+        } catch (Exception ignored) {}
+    }
+
     // ---- the message pill (v1.45.0) ----------------------------------
     // A free-standing promoted Live Update carrying one short
-    // message from Stef, under MSG_NOTIF_ID — fully independent of
+    // message from Muse, under MSG_NOTIF_ID — fully independent of
     // the takeover session: postPill / endSessionInternal only ever
     // touch NOTIF_ID, and nothing here touches NOTIF_ID. Auto-
     // expire runs on the same UI Handler as the session idle
@@ -803,6 +1026,7 @@ public final class TakeoverUi {
             if (n == null) return false;
             nm.notify(MSG_NOTIF_ID, n);
             recordPromotionVerdict(app);
+            verifyPosted(app, MSG_NOTIF_ID);
             long now = System.currentTimeMillis();
             msgActive = true;
             msgText = text;
@@ -896,14 +1120,46 @@ public final class TakeoverUi {
         } catch (Exception e) {
             notePromoFailure("request", e);
         }
+        // v1.55.0: Android 16's Builder.setShortCriticalText takes
+        // a String, not a CharSequence. Through v1.54.1 this
+        // lookup asked for CharSequence, threw
+        // NoSuchMethodException on every post, and the failure was
+        // recorded where nothing remote could see it: the chip
+        // text never landed (no android.shortCriticalText extra in
+        // dumpsys, 2026-12-16). Try String, then CharSequence,
+        // and also set the extra directly as a belt-and-braces
+        // path; record which paths landed.
+        boolean builderOk = false;
+        String via = "";
         try {
             Notification.Builder.class
-                    .getMethod("setShortCriticalText", CharSequence.class)
-                    .invoke(b, "Stef");
-            promoCriticalOk = true;
-        } catch (Exception e) {
-            notePromoFailure("criticalText", e);
+                    .getMethod("setShortCriticalText", String.class)
+                    .invoke(b, SHORT_CRITICAL_TEXT);
+            builderOk = true;
+            via = "string";
+        } catch (Exception e1) {
+            try {
+                Notification.Builder.class
+                        .getMethod("setShortCriticalText", CharSequence.class)
+                        .invoke(b, SHORT_CRITICAL_TEXT);
+                builderOk = true;
+                via = "charsequence";
+            } catch (Exception e2) {
+                notePromoFailure("criticalText", e2);
+            }
         }
+        boolean extraOk = false;
+        try {
+            Bundle extras = new Bundle();
+            extras.putCharSequence("android.shortCriticalText",
+                    SHORT_CRITICAL_TEXT);
+            b.addExtras(extras);
+            extraOk = true;
+        } catch (Exception e) {
+            if (!builderOk) notePromoFailure("criticalExtra", e);
+        }
+        promoCriticalOk = builderOk || extraOk;
+        promoCriticalVia = via + (extraOk ? (via.isEmpty() ? "extra" : "+extra") : "");
     }
 
     // ---- reporting ----------------------------------------------------
@@ -928,6 +1184,18 @@ public final class TakeoverUi {
             p.put("style_applied", promoStyleOk);
             p.put("request_applied", promoRequestOk);
             p.put("critical_text_applied", promoCriticalOk);
+            p.put("critical_text_via", promoCriticalVia);
+            p.put("critical_text_readback", promoCriticalReadback);
+            p.put("channel_id", promoChannelId);
+            p.put("channel_importance", promoChannelImportance);
+            p.put("channel_importance_label",
+                    importanceLabel(promoChannelImportance));
+            if (promoActualPromoted != null) {
+                p.put("actual_promoted_flag", promoActualPromoted.booleanValue());
+            }
+            if (promoPromotable != null) {
+                p.put("promotable_characteristics", promoPromotable.booleanValue());
+            }
             p.put("styled_by_progress", promoStyledOk);
             p.put("nowbar_gate", nowBarGateLabel(promoNowBarGate));
             p.put("nowbar_gate_raw", promoNowBarGate);
@@ -947,11 +1215,34 @@ public final class TakeoverUi {
         return o;
     }
 
+    /** v1.55.0: promotion + message-pill state ride EVERY
+     *  screen_status, session or not. Through v1.54.1 an idle
+     *  phone reported only takeover=off, hiding exactly the
+     *  state needed to diagnose a missing pill. */
     public static String statusText() {
-        if (!sessionActive) return " takeover=off";
-        return " takeover=on overlay=" + overlayOk
-                + " promo=" + promoState
-                + " last=\"" + lastText + "\"";
+        StringBuilder sb = new StringBuilder();
+        sb.append(" takeover=").append(sessionActive ? "on" : "off");
+        sb.append(" overlay=").append(overlayOk);
+        sb.append(" promo=").append(promoState);
+        sb.append(" channel=").append(promoChannelId.isEmpty() ? "?" : promoChannelId)
+          .append("/").append(importanceLabel(promoChannelImportance));
+        sb.append(" actual_promoted=").append(promoActualPromoted);
+        sb.append(" critical=").append(promoCriticalOk)
+          .append("(").append(promoCriticalVia).append(")");
+        sb.append(" nowbar_gate=").append(nowBarGateLabel(promoNowBarGate));
+        if (msgActive) {
+            sb.append(" msg_pill=\"").append(msgText)
+              .append("\" expires_at=").append(msgExpiresAt);
+        } else {
+            sb.append(" msg_pill=off");
+        }
+        if (sessionActive && !lastText.isEmpty()) {
+            sb.append(" last=\"").append(lastText).append("\"");
+        }
+        if (!promoFailure.isEmpty()) {
+            sb.append(" promo_failure=\"").append(promoFailure).append("\"");
+        }
+        return sb.toString();
     }
 
     // ---- the overlay view ----------------------------------------------

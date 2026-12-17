@@ -7,6 +7,9 @@ import android.content.pm.PackageManager;
 
 import org.json.JSONObject;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * RoutineFirer (v1.35.0) — command-driven generic Samsung Routine
  * firing, the MacroDroid universal-macro replacement.
@@ -29,8 +32,16 @@ import org.json.JSONObject;
  * bridge cycle, under its fail-closed gates. The v1.23 double-fire
  * cannot recur: mode-sync.sh's phone-mode firing leg was stood
  * down in the same handling, so this app is the only phone-mode
- * writer. The explicit `routine_fire <key>` command surface is
- * unchanged.
+ * writer.
+ *
+ * v1.55.0 (Jonathan's order, 2026-12-16): an explicit
+ * `routine_fire` for a mode-switch key routes through
+ * SwitchExclusivity, which inventories the running mapped
+ * routines from the fresh census and turns the other running
+ * mode switches off, verified one at a time, before flipping
+ * the target. Power keys refuse typed: power saving is the
+ * battery guardian's settings lane, never a routine fire.
+ * Meeting and the momentary buttons keep the direct fire.
  *
  * Samsung signature-gates the direct Modes/Routines APIs, so
  * firing is capture-based, exactly as before: linking runs
@@ -104,6 +115,13 @@ public final class RoutineFirer {
         return k == null ? "" : Store.get(ctx, k, "");
     }
 
+    /** Every registry key's on-device linked routine name. */
+    public static Map<String, String> linkedNames(Context ctx) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String key : KEYS) out.put(key, linkedName(ctx, key));
+        return out;
+    }
+
     /** The intent that opens Samsung's routine picker for shortcut creation. */
     public static Intent buildLinkIntent() {
         Intent i = new Intent(Intent.ACTION_CREATE_SHORTCUT);
@@ -172,6 +190,20 @@ public final class RoutineFirer {
                     System.currentTimeMillis() - t0,
                     "profile_gated: routine_fire is phone-only");
         }
+        // v1.55.0: power saving is never a routine fire. The
+        // battery guardian owns it through direct settings.
+        if ("power_standard".equals(key) || "power_max".equals(key)) {
+            return new LoopbackAdb.Result(false, "",
+                    System.currentTimeMillis() - t0,
+                    "power_routine_not_lever: power saving is owned by"
+                            + " the battery guardian settings lane;"
+                            + " routine_fire never fires power keys");
+        }
+        // v1.55.0: mode switches flip exclusively, inventoried
+        // against the fresh census by the persisted coordinator.
+        if (SwitchExclusivity.isExclusive(key)) {
+            return SwitchExclusivity.execute(ctx, key, t0);
+        }
         String error = fire(ctx, key);
         if (error != null) {
             return new LoopbackAdb.Result(false, "",
@@ -194,6 +226,7 @@ public final class RoutineFirer {
             last.put("at", Store.getLong(ctx, Store.K_RF_LAST_AT, 0));
             last.put("result", Store.get(ctx, Store.K_RF_LAST_RESULT, ""));
             o.put("last_fire", last);
+            o.put("exclusivity", SwitchExclusivity.snapshot(ctx));
         } catch (Exception ignored) {}
         return o;
     }

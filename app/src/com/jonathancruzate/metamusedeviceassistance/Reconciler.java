@@ -27,6 +27,14 @@ import android.content.Context;
  *    resolveObservedMode is display-only: switch routines idle in the
  *    census while their Mode is off, and certifying from them produced
  *    false verified acks (2026-12-08, seq 307).
+ *  - (v1.55.0, Jonathan's order 2026-12-16) Mode switches are
+ *    exclusive: the census inventory of running mapped switches
+ *    (exact linked-name match, SwitchExclusivity) is part of the
+ *    verdict. Other running exclusive switches beside the desired
+ *    target are drift even when the raw Mode already matches, so
+ *    a stacked state cleans itself up with no new flip. Power,
+ *    meeting, and the momentary buttons are excluded and never
+ *    counted. A truncated running list is unknown, fail-closed.
  */
 public final class Reconciler {
 
@@ -153,59 +161,83 @@ public final class Reconciler {
             return finish(ctx, v);
         }
 
-        boolean awayLatched = gtRunning.toLowerCase().contains("switch away");
+        // v1.55.0: a truncated running list cannot inventory the
+        // mapped switches, so no verdict and no toggle may rest
+        // on it. The census is complete by construction; this
+        // guards legacy or corrupted strings only.
+        if (runningListTruncated(gtRunning)) {
+            v.state = "unknown";
+            v.plan = "running list is truncated; a fresh complete census"
+                    + " is needed before any switch verdict";
+            return finish(ctx, v);
+        }
+
         String target = samsungModeFor(desired);
         // v1.51.0: verdicts judge the RAW Settings mode only (see
         // rawObservedMode). The running-list resolution previously
         // used here certified modes that were never engaged.
         String effMode = rawObservedMode(gtMode);
+        // v1.55.0: exact linked-name inventory of the running
+        // exclusive mode switches. Stacked switches beside the
+        // desired target are drift on their own.
+        java.util.Map<String, String> linked = RoutineFirer.linkedNames(ctx);
+        String targetKey = Actuation.houseKeyForMode(desired);
+        java.util.List<String> inventory =
+                SwitchExclusivity.inventory(gtRunning, linked);
+        java.util.List<String> others =
+                SwitchExclusivity.others(gtRunning, linked, targetKey);
 
         if ("away".equals(desired.toLowerCase())) {
-            if (awayLatched) {
+            if (inventory.contains("away") && others.isEmpty()) {
                 v.state = "in_sync";
                 v.plan = "";
             } else {
                 v.state = "drift";
-                v.plan = "fire Switch Away mode once to latch Away";
+                v.plan = planText(desired, effMode, gtRunning, linked,
+                        inventory, others);
             }
             return finish(ctx, v);
         }
 
-        // Non-away target.
-        if (target != null && target.equalsIgnoreCase(effMode)) {
-            if (awayLatched) {
-                v.state = "drift";
-                v.plan = "mode already " + target + " but the Away latch is also running: "
-                        + "toggle Switch Away OFF once";
-            } else {
-                v.state = "in_sync";
-                v.plan = "";
-            }
+        // Non-away target: in sync only when the raw Mode matches
+        // AND no other exclusive switch is stacked beside it.
+        if (target != null && target.equalsIgnoreCase(effMode)
+                && others.isEmpty()) {
+            v.state = "in_sync";
+            v.plan = "";
             return finish(ctx, v);
         }
 
-        // Drifted-latch case: a mode reads active but its switch routine is
-        // not in the running list. A TRUNCATED running list ("A, B, or
-        // N others") cannot prove that: the switch routine may be one
-        // of the hidden "others", so absence on a truncated list is
-        // inconclusive and never generates latch steps (v1.47.0).
-        StringBuilder plan = new StringBuilder();
-        if (!"none".equalsIgnoreCase(effMode) && !effMode.isEmpty()
-                && !runningListTruncated(gtRunning)
-                && !runningNamesMode(gtRunning, effMode)) {
-            plan.append("drifted latch: ").append(effMode)
-                .append(" reads active but its switch routine is not running — ")
-                .append("toggle its switch ON then OFF to clear it; ");
-        }
-        if (awayLatched) {
-            plan.append("toggle Switch Away OFF once; ");
-        }
-        plan.append("fire ").append(target == null ? desired : target)
-            .append(" directly (matched Modes clear each other); ")
-            .append("then verify against fresh ground truth");
         v.state = "drift";
-        v.plan = plan.toString();
+        v.plan = planText(desired, effMode, gtRunning, linked,
+                inventory, others);
         return finish(ctx, v);
+    }
+
+    /** Drift plan text rendered from the same step list Actuation
+     *  executes, with the switch inventory named first. */
+    private static String planText(String desired, String effMode,
+                                   String gtRunning,
+                                   java.util.Map<String, String> linked,
+                                   java.util.List<String> inventory,
+                                   java.util.List<String> others) {
+        java.util.List<String> steps =
+                Actuation.planSteps(desired, effMode, gtRunning, linked);
+        StringBuilder plan = new StringBuilder();
+        plan.append("running exclusive switches: ")
+                .append(inventory.isEmpty()
+                        ? "none" : SwitchExclusivity.joinKeys(inventory))
+                .append("; ");
+        if (!others.isEmpty()) {
+            plan.append("stacked beside the target: ")
+                    .append(SwitchExclusivity.joinKeys(others))
+                    .append(" must turn off; ");
+        }
+        plan.append("steps: ")
+                .append(steps.isEmpty() ? "none" : String.join(", ", steps))
+                .append("; one verified step per bridge cycle,"
+                        + " then verify against fresh ground truth");
+        return plan.toString();
     }
 
     public static boolean runningNamesMode(String running, String mode) {

@@ -184,6 +184,32 @@ public final class Store {
     public static final String K_RF_LAST_KEY = "rf_last_key";
     public static final String K_RF_LAST_AT = "rf_last_at";
     public static final String K_RF_LAST_RESULT = "rf_last_result";
+    // Switch exclusivity (v1.55.0): the persisted explicit-flip
+    // coordinator job SwitchExclusivity owns. State is committed
+    // before every fire so a restart resumes at verification and
+    // can never double-toggle a switch.
+    public static final String K_RF_EXCL_STATE = "rf_excl_state"; // running|verified|blocked
+    public static final String K_RF_EXCL_TARGET = "rf_excl_target";
+    public static final String K_RF_EXCL_DIRECTION = "rf_excl_direction"; // on|off
+    public static final String K_RF_EXCL_INVENTORY = "rf_excl_inventory"; // comma-joined keys at start
+    public static final String K_RF_EXCL_STEPS = "rf_excl_steps"; // comma-joined remaining step ids
+    public static final String K_RF_EXCL_INDEX = "rf_excl_index";
+    public static final String K_RF_EXCL_PENDING_STEP = "rf_excl_pending_step";
+    public static final String K_RF_EXCL_PENDING_KEY = "rf_excl_pending_key";
+    public static final String K_RF_EXCL_PENDING_GT_AT = "rf_excl_pending_gt_at";
+    public static final String K_RF_EXCL_PENDING_AT = "rf_excl_pending_at";
+    public static final String K_RF_EXCL_PENDING_CYCLES = "rf_excl_pending_cycles";
+    public static final String K_RF_EXCL_PENDING_COUNTED_GT_AT = "rf_excl_pending_counted_gt_at";
+    public static final String K_RF_EXCL_STARTED_AT = "rf_excl_started_at";
+    public static final String K_RF_EXCL_UPDATED_AT = "rf_excl_updated_at";
+    public static final String K_RF_EXCL_OUTCOME = "rf_excl_outcome";
+    public static final String K_RF_EXCL_FINAL = "rf_excl_final"; // comma-joined final exclusive keys
+    public static final String K_RF_EXCL_HISTORY = "rf_excl_history"; // capped JSON array string
+    // Actuation plan format version: v2 plans carry switch_off
+    // exclusivity steps. A stored pre-v2 plan replans once from
+    // fresh ground truth instead of stranding a stacked state
+    // behind a completed empty plan.
+    public static final String K_ACT_PLAN_VERSION = "act_plan_version";
 
     public static final String K_TORCH_ON = "torch_on";       // last torch state from the CameraManager callback
     public static final String K_TORCH_AT = "torch_at";       // epoch ms of the last torch callback / set

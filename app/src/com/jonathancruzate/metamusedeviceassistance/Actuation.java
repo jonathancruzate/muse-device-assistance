@@ -61,6 +61,18 @@ import java.util.List;
  *    but the Modes side does not apply it then — every first-fire
  *    failure on 2026-12-05/07/08 fired idle, both manual successes
  *    were awake + unlocked. Only a failed escalation blocks.
+ *  - (v1.55.0, Jonathan's order 2026-12-16) Mode switches are
+ *    exclusive. Planning inventories the running mapped switches
+ *    by exact linked name (SwitchExclusivity) and puts a verified
+ *    switch_off step for every stacked switch ahead of the target
+ *    fire. A target already engaged with only others stacked
+ *    turns only the others off, never re-fires the target. An
+ *    idling target latch (switch running, raw Mode elsewhere) is
+ *    switched off and verified before the target fire, instead
+ *    of relying on the escalated re-fire to toggle it back on.
+ *    Power, meeting, and momentary routines are never planned.
+ *    Stored pre-v1.55 plans replan once (plan format v2) so an
+ *    already-stacked state cleans up after install.
  *
  * House mode -> RoutineFirer key: home->home, night->sleep,
  * morning->morning, away->away (the Switch Away latch fire).
@@ -116,6 +128,11 @@ public final class Actuation {
         if (samsungMode.equalsIgnoreCase("home")) return "home";
         if (samsungMode.equalsIgnoreCase("sleep")) return "sleep";
         if (samsungMode.equalsIgnoreCase("morning")) return "morning";
+        if (samsungMode.equalsIgnoreCase("theater")) return "theater";
+        if (samsungMode.equalsIgnoreCase("driving")) return "driving";
+        if (samsungMode.equalsIgnoreCase("exercise")) return "exercise";
+        if (samsungMode.equalsIgnoreCase("work")) return "work";
+        if (samsungMode.equalsIgnoreCase("relax")) return "relax";
         return null;
     }
 
@@ -132,33 +149,72 @@ public final class Actuation {
     }
 
     /**
-     * The ordered step list for a drift, in the Reconciler's step
-     * order. Step ids: "latch_on:<SamsungMode>",
-     * "latch_off:<SamsungMode>", "away_off", "fire:<houseMode>".
-     * Mirrors Reconciler.evaluate's plan text exactly; an in-sync
-     * state yields an empty list.
+     * The ordered step list for a drift. Step ids:
+     * "switch_off:<key>" (v1.55.0 exclusivity cleanup),
+     * "latch_on:<SamsungMode>", "latch_off:<SamsungMode>",
+     * "fire:<houseMode>". An in-sync state yields an empty list;
+     * a truncated running list yields an empty list too, because
+     * no switch decision may rest on it (fail closed). The
+     * three-argument form inventories against the canonical
+     * linked names and exists for the gate suite; live planning
+     * passes the on-device linked names.
      */
-    public static List<String> planSteps(String desired, String effMode, String gtRunning) {
+    public static List<String> planSteps(String desired, String effMode,
+                                         String gtRunning) {
+        return planSteps(desired, effMode, gtRunning,
+                SwitchExclusivity.canonicalLinkedNames());
+    }
+
+    public static List<String> planSteps(String desired, String effMode,
+                                         String gtRunning,
+                                         java.util.Map<String, String> linkedNames) {
         List<String> steps = new ArrayList<>();
         if (desired == null || desired.isEmpty()) return steps;
+        if (Reconciler.runningListTruncated(gtRunning)) return steps;
         String d = desired.toLowerCase();
-        boolean away = awayLatched(gtRunning);
+        String targetKey = houseKeyForMode(d);
+        if (targetKey == null) return steps;
+        List<String> inventory =
+                SwitchExclusivity.inventory(gtRunning, linkedNames);
+        List<String> others =
+                SwitchExclusivity.others(gtRunning, linkedNames, targetKey);
+
+        // Exclusivity first: every stacked switch beside the
+        // target turns off, verified one at a time, before any
+        // target fire. Away is one of the exclusive keys, so its
+        // cleanup is a switch_off step like the rest.
+        for (String key : others) steps.add("switch_off:" + key);
+
         if ("away".equals(d)) {
-            if (!away) steps.add("fire:away");
+            if (!inventory.contains("away")) steps.add("fire:away");
             return steps;
         }
+
         String target = Reconciler.samsungModeFor(d);
-        if (target != null && effMode != null && target.equalsIgnoreCase(effMode)) {
-            if (away) steps.add("away_off");
+        boolean rawMatches = target != null && effMode != null
+                && target.equalsIgnoreCase(effMode);
+        if (rawMatches) {
+            // Target engaged; only the stacked others turn off.
+            // The target is never re-fired.
             return steps;
         }
+        // Drifted latch: a Mode reads active but its switch
+        // routine is not running. Toggle its switch on, then off,
+        // to clear it before firing the target. When the drifted
+        // Mode is the target itself, the same pair re-engages the
+        // switch so the target fire toggles from a known state.
         if (effMode != null && !effMode.isEmpty() && !"none".equalsIgnoreCase(effMode)
-                && !Reconciler.runningListTruncated(gtRunning)
                 && !Reconciler.runningNamesMode(gtRunning, effMode)) {
             steps.add("latch_on:" + effMode);
             steps.add("latch_off:" + effMode);
         }
-        if (away) steps.add("away_off");
+        if (inventory.contains(targetKey)) {
+            // Idling target latch: the target switch runs while
+            // the raw Mode is elsewhere (seq 307). Switch it off
+            // and verify, so the target fire turns it on instead
+            // of toggling it off.
+            steps.add("switch_off:" + targetKey);
+        }
         steps.add("fire:" + d);
         return steps;
     }
@@ -167,6 +223,10 @@ public final class Actuation {
     public static String routineKeyForStep(String step) {
         if (step == null) return null;
         if (step.equals("away_off")) return "away";
+        if (step.startsWith("switch_off:")) {
+            String key = step.substring(11);
+            return SwitchExclusivity.isExclusive(key) ? key : null;
+        }
         if (step.startsWith("fire:")) return houseKeyForMode(step.substring(5));
         if (step.startsWith("latch_on:")) return samsungKeyForMode(step.substring(9));
         if (step.startsWith("latch_off:")) return samsungKeyForMode(step.substring(10));
@@ -177,6 +237,13 @@ public final class Actuation {
     public static String targetOfStep(String step) {
         if (step == null) return "";
         if (step.equals("away_off")) return "Away";
+        if (step.startsWith("switch_off:")) {
+            String key = step.substring(11);
+            String mode = SwitchExclusivity.samsungModeForKey(key);
+            if (mode != null) return mode;
+            return key.isEmpty() ? "" : Character.toUpperCase(key.charAt(0))
+                    + key.substring(1);
+        }
         if (step.startsWith("fire:")) {
             String house = step.substring(5);
             if ("away".equals(house)) return "Away";
@@ -189,10 +256,22 @@ public final class Actuation {
     }
 
     /** True when ground truth already shows this step's effect. */
-    public static boolean stepEffectObserved(String step, String effMode, String gtRunning) {
+    public static boolean stepEffectObserved(String step, String effMode,
+                                             String gtRunning) {
+        return stepEffectObserved(step, effMode, gtRunning,
+                SwitchExclusivity.canonicalLinkedNames());
+    }
+
+    public static boolean stepEffectObserved(String step, String effMode,
+                                             String gtRunning,
+                                             java.util.Map<String, String> linkedNames) {
         if (step == null) return false;
         String eff = effMode == null ? "" : effMode;
         if (step.equals("away_off")) return !awayLatched(gtRunning);
+        if (step.startsWith("switch_off:")) {
+            return SwitchExclusivity.switchOffObserved(
+                    step.substring(11), gtRunning, linkedNames);
+        }
         if (step.startsWith("latch_on:")) {
             return Reconciler.runningNamesMode(gtRunning, step.substring(9));
         }
@@ -223,7 +302,9 @@ public final class Actuation {
     /** One bridge cycle of actuation. Never throws. */
     public static void tick(Context ctx) {
         try {
-            tickInner(ctx);
+            synchronized (SwitchExclusivity.LOCK) {
+                tickInner(ctx);
+            }
         } catch (Exception e) {
             BridgeLog.log(ctx, "ACTUATION", "tick error: "
                     + e.getClass().getSimpleName() + " " + e.getMessage());
@@ -248,6 +329,7 @@ public final class Actuation {
         // resolution previously fed here certified engagements from
         // census substrings while the Mode was off (seq 307).
         String effMode = Reconciler.rawObservedMode(gtMode);
+        java.util.Map<String, String> linked = RoutineFirer.linkedNames(ctx);
 
         // 1) A fired step awaiting verification owns this cycle:
         //    verification is the cycle's one action.
@@ -292,7 +374,7 @@ public final class Actuation {
                                 + "); verify cycle not counted");
                 return;
             }
-            if (stepEffectObserved(pendingStep, effMode, gtRunning)) {
+            if (stepEffectObserved(pendingStep, effMode, gtRunning, linked)) {
                 completeFire(ctx, "verified", now);
                 advancePast(ctx, pendingStep);
                 clearPending(ctx);
@@ -329,6 +411,13 @@ public final class Actuation {
                     boolean realModeFire = !fireHouse.isEmpty()
                             && Reconciler.samsungModeFor(fireHouse) != null
                             && !pKey.isEmpty();
+                    // v1.55.0: a switch_off cleanup step gets the
+                    // same one escalated retry; an idle/locked
+                    // replay does not apply on the Modes side
+                    // whether it toggles a switch on or off.
+                    boolean switchOffStep = pendingStep.startsWith("switch_off:")
+                            && SwitchExclusivity.isExclusive(pKey);
+                    realModeFire = (realModeFire || switchOffStep) && !pKey.isEmpty();
                     if (realModeFire && !alreadyEscalated) {
                         Store.put(ctx, Store.K_ACT_PENDING_ESCALATED, true);
                         LoopbackAdb.Result un = UnlockRouter.execute(ctx);
@@ -401,8 +490,23 @@ public final class Actuation {
         int index;
         long planSeq = Store.getLong(ctx, Store.K_ACT_PLAN_SEQ, -2);
         String planMode = Store.get(ctx, Store.K_ACT_PLAN_MODE, "");
-        if (planSeq != seq || !planMode.equalsIgnoreCase(desired)) {
-            steps = planSteps(desired, effMode, gtRunning);
+        // v1.55.0 plan format v2: a stored pre-exclusivity plan
+        // (including a completed empty plan under a stacked
+        // state) replans once from fresh ground truth. The
+        // blocked/recovery state for the seq is preserved: only
+        // the step list is recomputed, and every step still
+        // passes the effect-observed gate before firing.
+        boolean stalePlanFormat =
+                Store.getLong(ctx, Store.K_ACT_PLAN_VERSION, 0) < 2
+                        && planSeq == seq && planMode.equalsIgnoreCase(desired);
+        if (stalePlanFormat && gtFresh) {
+            steps = planSteps(desired, effMode, gtRunning, linked);
+            index = 0;
+            savePlan(ctx, seq, desired, steps, index);
+            BridgeLog.log(ctx, "ACTUATION", "plan format v2 replan for desired "
+                    + desired + " seq " + seq + ": " + steps);
+        } else if (planSeq != seq || !planMode.equalsIgnoreCase(desired)) {
+            steps = planSteps(desired, effMode, gtRunning, linked);
             index = 0;
             savePlan(ctx, seq, desired, steps, index);
             Store.put(ctx, Store.K_ACT_BLOCKED_SEQ, -1);
@@ -420,9 +524,28 @@ public final class Actuation {
             index = (int) Store.getLong(ctx, Store.K_ACT_PLAN_INDEX, 0);
         }
         if (steps.isEmpty() || index >= steps.size()) {
-            decision(ctx, now, seq, desired, effMode, verdict, "none", "", "", "",
-                    "plan complete; awaiting an in-sync verdict");
-            return;
+            // v1.55.0: a completed plan does not strand a stack
+            // that appeared after it finished. When fresh ground
+            // truth plans a different step list than the completed
+            // one, replan and execute the new steps; an identical
+            // list stays complete, so a finished step never
+            // re-fires inside the same seq.
+            List<String> current = gtFresh
+                    ? planSteps(desired, effMode, gtRunning, linked)
+                    : steps;
+            if (!current.isEmpty()
+                    && !sigOf(desired, current).equals(sigOf(desired, steps))) {
+                steps = current;
+                index = 0;
+                savePlan(ctx, seq, desired, steps, index);
+                BridgeLog.log(ctx, "ACTUATION", "completed plan replanned for"
+                        + " desired " + desired + " seq " + seq + ": " + steps);
+            } else {
+                decision(ctx, now, seq, desired, effMode, verdict, "none",
+                        "", "", "",
+                        "plan complete; awaiting an in-sync verdict");
+                return;
+            }
         }
         String sig = sigOf(desired, steps);
         if (Store.getLong(ctx, Store.K_ACT_BLOCKED_SEQ, -1) == seq
@@ -442,7 +565,7 @@ public final class Actuation {
                 Store.put(ctx, Store.K_ACT_BLOCKED_SIG, "");
                 Store.put(ctx, Store.K_ACT_BLOCKED_REASON, "");
                 Store.put(ctx, Store.K_ACT_BLOCKED_AT, 0);
-                steps = planSteps(desired, effMode, gtRunning);
+                steps = planSteps(desired, effMode, gtRunning, linked);
                 index = 0;
                 savePlan(ctx, seq, desired, steps, index);
                 sig = sigOf(desired, steps);
@@ -486,7 +609,7 @@ public final class Actuation {
         }
         // Gate B: the step's effect is already in effect — advance
         // without firing (never re-fire a toggle at a live state).
-        if (stepEffectObserved(step, effMode, gtRunning)) {
+        if (stepEffectObserved(step, effMode, gtRunning, linked)) {
             Store.put(ctx, Store.K_ACT_PLAN_INDEX, index + 1);
             recordHistory(ctx, now, seq, desired, "skip", step, target,
                     "already_in_effect");
@@ -564,6 +687,7 @@ public final class Actuation {
         }
         Store.put(ctx, Store.K_ACT_PLAN_STEPS, sb.toString());
         Store.put(ctx, Store.K_ACT_PLAN_INDEX, index);
+        Store.put(ctx, Store.K_ACT_PLAN_VERSION, 2);
     }
 
     private static List<String> loadSteps(Context ctx) {
@@ -642,7 +766,14 @@ public final class Actuation {
         Store.put(ctx, Store.K_ACT_DEC_STEP, step == null ? "" : step);
         Store.put(ctx, Store.K_ACT_DEC_TARGET, target == null ? "" : target);
         Store.put(ctx, Store.K_ACT_DEC_ROUTINE, routine == null ? "" : routine);
-        Store.put(ctx, Store.K_ACT_DEC_REASON, reason == null ? "" : reason);
+        // v1.55.0: every decision records the running exclusive
+        // switch inventory it was judged against.
+        String inventory = SwitchExclusivity.joinKeys(SwitchExclusivity.inventory(
+                Store.get(ctx, Store.K_GT_RUNNING, ""),
+                RoutineFirer.linkedNames(ctx)));
+        String fullReason = (reason == null ? "" : reason)
+                + " inventory=" + (inventory.isEmpty() ? "none" : inventory);
+        Store.put(ctx, Store.K_ACT_DEC_REASON, fullReason);
     }
 
     private static void recordHistory(Context ctx, long at, long seq,
@@ -674,7 +805,8 @@ public final class Actuation {
                 + Store.getLong(ctx, Store.K_ACT_LF_AT, 0) + "|"
                 + Store.get(ctx, Store.K_ACT_LF_OUTCOME, "") + "|"
                 + Store.get(ctx, Store.K_ACT_DEC_ACTION, "") + "|"
-                + Store.getLong(ctx, Store.K_ACT_DEC_AT, 0);
+                + Store.getLong(ctx, Store.K_ACT_DEC_AT, 0) + "|"
+                + SwitchExclusivity.signature(ctx);
     }
 
     /** Report snapshot — the shape the relay sanitizer whitelists. */
@@ -725,6 +857,14 @@ public final class Actuation {
             }
             String raw = Store.get(ctx, Store.K_ACT_HISTORY, "");
             o.put("history", raw.isEmpty() ? new JSONArray() : new JSONArray(raw));
+            // v1.55.0 exclusivity evidence: the live running
+            // exclusive switch inventory and the stored plan.
+            o.put("running_exclusive", SwitchExclusivity.joinKeys(
+                    SwitchExclusivity.inventory(
+                            Store.get(ctx, Store.K_GT_RUNNING, ""),
+                            RoutineFirer.linkedNames(ctx))));
+            o.put("plan_steps", Store.get(ctx, Store.K_ACT_PLAN_STEPS, ""));
+            o.put("plan_index", Store.getLong(ctx, Store.K_ACT_PLAN_INDEX, 0));
         } catch (Exception ignored) {}
         return o;
     }

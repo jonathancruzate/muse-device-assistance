@@ -3,6 +3,7 @@ import com.jonathancruzate.metamusedeviceassistance.Actuation;
 import com.jonathancruzate.metamusedeviceassistance.RoutineFirer;
 import com.jonathancruzate.metamusedeviceassistance.Reconciler;
 import com.jonathancruzate.metamusedeviceassistance.CensusParser;
+import com.jonathancruzate.metamusedeviceassistance.SwitchExclusivity;
 import java.util.*;
 public class ShellAllowlistTest {
   static int fails=0;
@@ -787,8 +788,8 @@ public class ShellAllowlistTest {
     // empty, verdict in_sync — the false ack).
     expect(Actuation.planSteps("home", Reconciler.rawObservedMode("None"),
                     "Switch Home mode, At Home")
-                    .equals(List.of("fire:home")),
-            "act plan: raw None + switch idling in census -> [fire:home] (seq 307 regression)");
+                    .equals(List.of("switch_off:home", "fire:home")),
+            "act plan: raw None + switch idling -> off, verify, then fire (seq 307)");
     expect(!Actuation.stepEffectObserved("fire:home",
                     Reconciler.rawObservedMode("None"),
                     "Switch Home mode, At Home"),
@@ -812,8 +813,8 @@ public class ShellAllowlistTest {
                     .equals(List.of("fire:night")),
             "act plan: night drift from Home -> [fire:night]");
     expect(Actuation.planSteps("morning", "Sleep", "Switch Sleep mode")
-                    .equals(List.of("fire:morning")),
-            "act plan: morning drift from Sleep -> [fire:morning]");
+                    .equals(List.of("switch_off:sleep", "fire:morning")),
+            "act plan: morning drift from Sleep -> sleep off before fire");
 
     // Away target unlatched: the latch fire only.
     expect(Actuation.planSteps("away", "Home", "At Home")
@@ -823,12 +824,12 @@ public class ShellAllowlistTest {
     // Target engaged but Away latch co-running: latch clear is its
     // own single step, nothing else.
     expect(Actuation.planSteps("home", "Home", "At Home, Switch Away mode")
-                    .equals(List.of("away_off")),
-            "act plan: home + away latch -> [away_off] only");
+                    .equals(List.of("switch_off:away")),
+            "act plan: home + away latch -> [switch_off:away] only");
 
     // Away-latch ordering: the latch clear precedes the target fire.
     expect(Actuation.planSteps("night", "Home", "At Home, Switch Away mode")
-                    .equals(List.of("away_off", "fire:night")),
+                    .equals(List.of("switch_off:away", "fire:night")),
             "act plan: away latch clears BEFORE target fire");
 
     // Drifted latch: mode reads active, its switch routine is NOT
@@ -838,13 +839,13 @@ public class ShellAllowlistTest {
             "act plan: drifted Sleep latch -> ON, OFF, then fire home");
     // Engaged Sleep (switch running) is NOT a drifted latch.
     expect(Actuation.planSteps("home", "Sleep", "Switch Sleep mode")
-                    .equals(List.of("fire:home")),
-            "act plan: engaged Sleep -> no latch steps");
+                    .equals(List.of("switch_off:sleep", "fire:home")),
+            "act plan: engaged Sleep -> switch off, no latch steps");
     // Full stack: drifted latch + away latch + target, in order.
     expect(Actuation.planSteps("morning", "Sleep", "Switch Away mode")
-                    .equals(List.of("latch_on:Sleep", "latch_off:Sleep",
-                            "away_off", "fire:morning")),
-            "act plan: latch clear, away clear, target — exact order");
+                    .equals(List.of("switch_off:away", "latch_on:Sleep",
+                            "latch_off:Sleep", "fire:morning")),
+            "act plan: away clear, latch clear, target, exact order");
 
     // Step -> routine key mapping (house vocabulary + latch modes).
     expect("sleep".equals(Actuation.routineKeyForStep("fire:night")),
@@ -970,26 +971,64 @@ public class ShellAllowlistTest {
             "v1.43 connectOrder empty everything: loopback only");
     // Takeover pill wording (pure): plain words, app label only on
     // the hands-on kinds, never on read/viewing.
-    expect("Stef is tapping".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("tap", null, "")),
-            "v1.43 pill tap");
-    expect("Stef is tapping in Kindle".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("tap", null, "Kindle")),
-            "v1.43 pill tap with app");
-    expect("Stef is swiping in Kindle".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("swipe", null, "Kindle")),
-            "v1.43 pill swipe with app");
-    expect("Stef is typing".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("text", null, "")),
-            "v1.43 pill text");
-    expect("Stef is reading the screen".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("read", null, "Kindle")),
-            "v1.43 pill read ignores app label");
-    expect("Stef is viewing this screen".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("viewing", null, "")),
-            "v1.43 pill viewing");
-    expect("Stef went back".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "back", "")),
-            "v1.43 pill key back");
-    expect("Stef opened notifications".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "notifications", "")),
-            "v1.43 pill key notifications");
-    expect("Stef is driving this phone".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "bogus", "")),
-            "v1.43 pill key unknown falls back");
-    expect("Stef is driving this phone".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText(null, null, null)),
-            "v1.43 pill null kind falls back");
+    expect("Muse is tapping".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("tap", null, "")),
+            "v1.55 pill tap");
+    expect("Muse is tapping in Kindle".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("tap", null, "Kindle")),
+            "v1.55 pill tap with app");
+    expect("Muse is swiping in Kindle".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("swipe", null, "Kindle")),
+            "v1.55 pill swipe with app");
+    expect("Muse is typing".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("text", null, "")),
+            "v1.55 pill text");
+    expect("Muse is reading the screen".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("read", null, "Kindle")),
+            "v1.55 pill read ignores app label");
+    expect("Muse is viewing this screen".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("viewing", null, "")),
+            "v1.55 pill viewing");
+    expect("Muse went back".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "back", "")),
+            "v1.55 pill key back");
+    expect("Muse opened notifications".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "notifications", "")),
+            "v1.55 pill key notifications");
+    expect("Muse is driving this phone".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "bogus", "")),
+            "v1.55 pill key unknown falls back");
+    expect("Muse is driving this phone".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText(null, null, null)),
+            "v1.55 pill null kind falls back");
+    // v1.55.0: the pill says just "Muse" (tooling name), never
+    // "Stef": title, message title, channel name, chip text.
+    expect("Muse".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.MSG_TITLE),
+            "v1.55 pill message title is Muse");
+    expect("Muse is driving this phone".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.TAKEOVER_TITLE),
+            "v1.55 pill takeover title is Muse");
+    expect("Muse is driving".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.CHANNEL_NAME),
+            "v1.55 pill channel name is Muse");
+    expect("Muse".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.SHORT_CRITICAL_TEXT),
+            "v1.55 pill short critical text is Muse");
+    expect(!com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("tap", null, "Kindle").contains("Stef")
+            && !com.jonathancruzate.metamusedeviceassistance.TakeoverUi.MSG_TITLE.contains("Stef")
+            && !com.jonathancruzate.metamusedeviceassistance.TakeoverUi.CHANNEL_NAME.contains("Stef"),
+            "v1.55 pill wording never says Stef");
+    // v1.55.0 channel migration choice: absent or >= DEFAULT wins,
+    // degraded (user-locked LOW) candidates are skipped.
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.channelChoice(new int[]{-1, -1, -1, -1}) == 0,
+            "v1.55 channel: fresh install picks takeover_v2");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.channelChoice(new int[]{2, -1, -1, -1}) == 1,
+            "v1.55 channel: LOW-locked v2 skipped for fresh v3");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.channelChoice(new int[]{3, -1, -1, -1}) == 0,
+            "v1.55 channel: healthy DEFAULT v2 kept");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.channelChoice(new int[]{0, 2, 1, 2}) == 1,
+            "v1.55 channel: all degraded picks least-degraded");
+    expect("low".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.importanceLabel(2))
+            && "default".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.importanceLabel(3)),
+            "v1.55 channel importance labels");
+    // v1.55.0 repost dedupe + idle window.
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRepost("", 0, "Muse is reading the screen", 1000),
+            "v1.55 repost: first post always");
+    expect(!com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRepost("Muse is reading the screen", 1000, "Muse is reading the screen", 5000),
+            "v1.55 repost: identical inside window deduped");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRepost("Muse is reading the screen", 1000, "Muse is tapping", 5000),
+            "v1.55 repost: changed line always posts");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRepost("Muse is reading the screen", 1000, "Muse is reading the screen", 11000),
+            "v1.55 repost: identical after window posts");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.IDLE_TIMEOUT_MS >= 120_000,
+            "v1.55 idle timeout covers agent thinking gaps");
 
     // ---- v1.43: PiP return case classification (aura home-kick fix) ----
     // The RAW foreground decides: aura in front is the aura case
@@ -1206,10 +1245,10 @@ public class ShellAllowlistTest {
     // The latch-aware plan the manual recovery proved: home target
     // with the Away latch latched plans away_off BEFORE fire:home.
     expect(Actuation.planSteps("home", "Home", "Switch Away mode")
-                    .equals(List.of("away_off")),
-            "v1.49 plan: home + lone Away latch -> [away_off] only");
+                    .equals(List.of("switch_off:away")),
+            "v1.49 plan: home + lone Away latch -> [switch_off:away] only");
     expect(Actuation.planSteps("home", "None", "Switch Away mode")
-                    .equals(List.of("away_off", "fire:home")),
+                    .equals(List.of("switch_off:away", "fire:home")),
             "v1.49 plan: modeless + lone Away latch -> latch clears before target");
     // No dump path exists: a dump-shaped string is just a string —
     // nothing in the app parses it into ground truth (DumpParser
@@ -1245,13 +1284,13 @@ public class ShellAllowlistTest {
     expect(!Reconciler.runningNamesMode("At Home", "Morning"),
             "v1.47 alias: At Home does not name Morning");
     expect(Actuation.planSteps("home", "Morning", "Turn on Wake-up time")
-                    .equals(List.of("fire:home")),
-            "v1.47 plan: Morning with wake-up running -> no latch steps, [fire:home]");
+                    .equals(List.of("switch_off:morning", "fire:home")),
+            "v1.47 plan: Morning wake-up running -> switch off, no latch steps");
     expect(Actuation.stepEffectObserved("latch_on:Morning", "Morning", "Turn on Wake-up time"),
             "v1.47 effect: latch_on:Morning observed when wake-up runs");
-    // (2) A truncated running list ("A, B, or N others") cannot prove
-    // a switch routine is absent: NO latch steps, plan is the target
-    // fire alone (the seq 280 running list was exactly this shape).
+    // (2) A truncated running list ("A, B, or N others") cannot
+    // inventory the mapped switches: NO plan at all, fail closed
+    // (v1.55.0; the seq 280 running list was exactly this shape).
     expect(Reconciler.runningListTruncated(
             "Streaming video being played, Bright video brightness, or 4 others"),
             "v1.47 trunc: ', or 4 others' is truncated");
@@ -1267,12 +1306,12 @@ public class ShellAllowlistTest {
             "v1.47 trunc: null list is not truncated");
     expect(Actuation.planSteps("home", "Morning",
             "Streaming video being played, Bright video brightness, or 4 others")
-                    .equals(List.of("fire:home")),
-            "v1.47 plan: truncated list + Morning active -> NO latch steps, [fire:home]");
+                    .isEmpty(),
+            "v1.47 plan: truncated list + Morning active -> no plan, fail closed");
     expect(Actuation.planSteps("home", "Sleep",
             "Streaming video being played, Bright video brightness, or 4 others")
-                    .equals(List.of("fire:home")),
-            "v1.47 plan: truncated list + Sleep active -> NO latch steps, [fire:home]");
+                    .isEmpty(),
+            "v1.47 plan: truncated list + Sleep active -> no plan, fail closed");
     expect(!Actuation.stepEffectObserved("latch_off:Sleep", "None",
             "Streaming video being played, Bright video brightness, or 4 others"),
             "v1.47 effect: latch_off NOT observed on a truncated list");
@@ -1377,16 +1416,17 @@ public class ShellAllowlistTest {
     String morningCensus = CensusParser.joinRunning(CensusParser.runningNames(List.of(
             new CensusParser.Notif("routine_channel_id", "Turn on Wake-up time running", true, false))));
     expect(Actuation.planSteps("home", CensusParser.modeFromSettings("Morning", true), morningCensus)
-                    .equals(List.of("fire:home")),
-            "v1.48 census: Morning + Wake-up in census -> [fire:home], no latch steps");
+                    .equals(List.of("switch_off:morning", "fire:home")),
+            "v1.48 census: Morning + Wake-up in census -> switch off, no latch steps");
     // Drifted latch, census form: Settings name Morning (the mode
     // is really active) while the COMPLETE census has no Wake-up —
     // a genuine drifted latch, and the latch steps are correct
     // because the census cannot hide a running routine.
     expect(Actuation.planSteps("home", CensusParser.modeFromSettings("Morning", true),
             CensusParser.joinRunning(CensusParser.runningNames(List.of(nSleep))))
-                    .equals(List.of("latch_on:Morning", "latch_off:Morning", "fire:home")),
-            "v1.48 census: Morning active + complete census without Wake-up -> true drifted latch steps");
+                    .equals(List.of("switch_off:sleep", "latch_on:Morning",
+                            "latch_off:Morning", "fire:home")),
+            "v1.48 census: Morning active, Sleep stacked, no Wake-up -> off + latch steps");
     // Empty census: no notifications at all -> empty running list.
     // (No census AT ALL is different — the listener publishes
     // nothing and ground truth stays unknown; that gate is the
@@ -1394,6 +1434,142 @@ public class ShellAllowlistTest {
     expect(CensusParser.runningNames(List.of()).isEmpty()
             && "".equals(CensusParser.joinRunning(CensusParser.runningNames(List.of()))),
             "v1.48 census: empty shade -> empty running list");
+
+    // ---- v1.55.0: switch exclusivity (SwitchExclusivity, pure) ----
+    // Jonathan's order 2026-12-16: inventory the running mapped
+    // routines and turn the other mode switches off when flipping
+    // one. All mode switches exclusive; power and meeting excluded.
+    Map<String, String> exclLinked = SwitchExclusivity.canonicalLinkedNames();
+    String liveStack = "Performance profile, Auto rotate 2, Charging,"
+            + " Switch Home mode, At Home, Switch Sleep mode,"
+            + " Turn on Wake-up time";
+    expect(SwitchExclusivity.inventory(liveStack, exclLinked)
+                    .equals(List.of("sleep", "home", "morning")),
+            "v1.55 inventory: live stack exact-matches sleep, home, morning");
+    expect(SwitchExclusivity.others(liveStack, exclLinked, "home")
+                    .equals(List.of("sleep", "morning")),
+            "v1.55 inventory: others beside home are sleep and morning");
+    // Exact match only: a substring lookalike never inventories.
+    expect(SwitchExclusivity.inventory(
+                    "Switch Home mode extra, My Switch Sleep mode", exclLinked)
+                    .isEmpty(),
+            "v1.55 inventory: substring lookalikes never match");
+    // Exclusions: power, meeting, momentary, and unmapped routines
+    // are never inventoried and never touched.
+    String excludedRunning = "Switch Power saving standard,"
+            + " Switch Power saving maximum, Meeting, Turn on Before bed,"
+            + " Turn on Commute to Home, Turn on Commute to work, Charging,"
+            + " Switch Theater mode";
+    expect(SwitchExclusivity.inventory(excludedRunning, exclLinked)
+                    .equals(List.of("theater")),
+            "v1.55 inventory: power, meeting, momentary, unmapped excluded");
+    expect(!SwitchExclusivity.isExclusive("power_standard")
+                    && !SwitchExclusivity.isExclusive("power_max")
+                    && !SwitchExclusivity.isExclusive("meeting")
+                    && !SwitchExclusivity.isExclusive("before_bed")
+                    && SwitchExclusivity.isExclusive("away")
+                    && SwitchExclusivity.isExclusive("relax"),
+            "v1.55 scope: exclusive set matches Jonathan's choice");
+    // Explicit flip: target already running is an off only, even
+    // with other switches stacked beside it.
+    expect(SwitchExclusivity.explicitSteps("home", liveStack, exclLinked)
+                    .equals(List.of("switch_off:home")),
+            "v1.55 explicit: target running -> off only, nothing else");
+    // Explicit flip: target off turns every other running
+    // exclusive switch off first, in registry order, then on.
+    expect(SwitchExclusivity.explicitSteps("theater", liveStack, exclLinked)
+                    .equals(List.of("switch_off:sleep", "switch_off:home",
+                            "switch_off:morning", "switch_on:theater")),
+            "v1.55 explicit: others off in order before target on");
+    expect(SwitchExclusivity.explicitSteps("away",
+                    "Switch Home mode, Meeting, Switch Power saving maximum",
+                    exclLinked)
+                    .equals(List.of("switch_off:home", "switch_on:away")),
+            "v1.55 explicit: away flip leaves meeting and power untouched");
+    expect(SwitchExclusivity.explicitSteps("meeting", liveStack, exclLinked)
+                    .isEmpty(),
+            "v1.55 explicit: excluded key plans no exclusivity steps");
+    // Morning alias: the linked name is the wake-up routine.
+    expect(SwitchExclusivity.inventory("Turn on Wake-up time", exclLinked)
+                    .equals(List.of("morning")),
+            "v1.55 alias: Turn on Wake-up time inventories as morning");
+    // Census gate: stale, missing, non-census, and truncated
+    // ground truth all refuse; a fresh census passes.
+    long exclNow = 2_000_000_000L;
+    expect(SwitchExclusivity.censusRefusal(exclNow, exclNow, true,
+                    "census", liveStack) == null,
+            "v1.55 census: fresh census grounds a flip");
+    expect("ground_truth_stale".equals(SwitchExclusivity.censusRefusal(
+                    exclNow - 31 * 60 * 1000, exclNow, true, "census", liveStack)),
+            "v1.55 census: stale census refuses");
+    expect("ground_truth_missing".equals(SwitchExclusivity.censusRefusal(
+                    0, exclNow, false, "", "")),
+            "v1.55 census: missing ground truth refuses");
+    expect("ground_truth_not_census".equals(SwitchExclusivity.censusRefusal(
+                    exclNow, exclNow, true, "dump", liveStack)),
+            "v1.55 census: non-census ground truth refuses");
+    expect("ground_truth_truncated".equals(SwitchExclusivity.censusRefusal(
+                    exclNow, exclNow, true, "census",
+                    "Switch Home mode, Switch Sleep mode, or 2 others")),
+            "v1.55 census: truncated census refuses");
+    // Step effects: off verifies by absence, on verifies only as
+    // the sole running exclusive switch with the raw Mode matching
+    // where that mapping is known.
+    expect(SwitchExclusivity.switchOffObserved("sleep",
+                    "Switch Home mode", exclLinked)
+                    && !SwitchExclusivity.switchOffObserved("sleep",
+                            liveStack, exclLinked),
+            "v1.55 effect: switch_off observed only when the switch left");
+    expect(SwitchExclusivity.switchOnObserved("home", "Home",
+                    "Switch Home mode, Charging", exclLinked)
+                    && !SwitchExclusivity.switchOnObserved("home", "Home",
+                            liveStack, exclLinked)
+                    && !SwitchExclusivity.switchOnObserved("home", "Sleep",
+                            "Switch Home mode", exclLinked),
+            "v1.55 effect: switch_on needs sole switch plus raw Mode");
+    expect(SwitchExclusivity.switchOnObserved("away", "Home",
+                    "Switch Away mode, Meeting", exclLinked),
+            "v1.55 effect: away verifies census-only, meeting ignored");
+    // Ambiguous linked names and unlinked running switches refuse.
+    Map<String, String> ambiguous = new LinkedHashMap<>(exclLinked);
+    ambiguous.put("meeting", "Switch Home mode");
+    expect("home".equals(SwitchExclusivity.ambiguousKey(ambiguous))
+                    && SwitchExclusivity.ambiguousKey(exclLinked) == null,
+            "v1.55 guard: shared linked name is ambiguous");
+    Map<String, String> unlinked = new LinkedHashMap<>(exclLinked);
+    unlinked.put("sleep", "");
+    expect("sleep".equals(SwitchExclusivity.unlinkedRunningKey(
+                    liveStack, unlinked))
+                    && SwitchExclusivity.unlinkedRunningKey(
+                            liveStack, exclLinked) == null,
+            "v1.55 guard: running switch with unlinked key is named");
+    // House actuation: the live stack under desired home cleans
+    // the others off and never re-fires the engaged target, even
+    // though the raw Mode already matches.
+    expect(Actuation.planSteps("home", "Home", liveStack)
+                    .equals(List.of("switch_off:sleep", "switch_off:morning")),
+            "v1.55 house: stacked but raw-matching -> cleanup only");
+    expect(Actuation.planSteps("away", "Home", liveStack)
+                    .equals(List.of("switch_off:sleep", "switch_off:home",
+                            "switch_off:morning", "fire:away")),
+            "v1.55 house: away desired clears others before latch fire");
+    expect(Actuation.planSteps("away", "Home",
+                    "Switch Away mode, Switch Home mode")
+                    .equals(List.of("switch_off:home")),
+            "v1.55 house: away latched with stack -> others off only");
+    expect(Actuation.planSteps("night", "Sleep",
+                    "Switch Sleep mode, Turn on Wake-up time, Meeting")
+                    .equals(List.of("switch_off:morning")),
+            "v1.55 house: night engaged, wake-up stacked, meeting kept");
+    expect("sleep".equals(Actuation.routineKeyForStep("switch_off:sleep"))
+                    && Actuation.routineKeyForStep("switch_off:meeting") == null
+                    && Actuation.routineKeyForStep("switch_off:power_max") == null,
+            "v1.55 house: switch_off keys are exclusive-only");
+    expect(Actuation.stepEffectObserved("switch_off:sleep", "Home",
+                    "Switch Home mode")
+                    && !Actuation.stepEffectObserved("switch_off:sleep",
+                            "Home", liveStack),
+            "v1.55 house: switch_off effect by exact census absence");
 
     // ---- v1.52.0 stale-endpoint auto-cycle gate (AdbBridge.cycleGate) ----
     // now=1_000_000_000; stale endpoint 1 h old, confirmed 10 min,

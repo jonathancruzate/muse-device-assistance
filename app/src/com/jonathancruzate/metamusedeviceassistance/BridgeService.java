@@ -249,7 +249,14 @@ public class BridgeService extends Service {
             // v1.40: live actuation — on drift, execute the plan one
             // verified step per cycle (Actuation owns the gates; it
             // self-gates off TV/Duo, where evaluate returns unknown).
-            if (!tv && !duo) Actuation.tick(this);
+            // v1.55.0: a persisted explicit switch-exclusivity job
+            // advances first and house actuation yields while it is
+            // active, so the two writers never interleave toggles.
+            // SwitchExclusivity.tick yields back when an actuation
+            // step is awaiting verification.
+            if (!tv && !duo && !SwitchExclusivity.tick(this)) {
+                Actuation.tick(this);
+            }
             // v1.6 push channels: retry of any queued push payloads
             // (no-op when the queue is empty), gated off on TV inside
             // PushChannels/PushClient. (The v1.6 Low Battery crossing
