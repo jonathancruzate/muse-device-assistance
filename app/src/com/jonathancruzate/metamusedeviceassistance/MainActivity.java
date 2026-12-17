@@ -89,10 +89,6 @@ public class MainActivity extends Activity {
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         root.setPadding(pad, pad, pad, pad);
 
-        TextView title = new TextView(this);
-        title.setText("Muse Device Assistance");
-        title.setTextSize(22);
-        root.addView(title);
 
         if (DeviceProfile.isTv(this)) {
             BridgeLog.log(this, "PROFILE", "tv profile detected: " + DeviceProfile.describe(this));
@@ -123,15 +119,9 @@ public class MainActivity extends Activity {
                 BridgeService.start(this);
             }
         }
-        TextView sub = new TextView(this);
-        sub.setText("Control plane that complements MacroDroid: ground truth, "
-                + "verified acks, drift plans. Live by design — on drift the "
-                + "bridge fires the linked Samsung routines itself, one "
-                + "verified step per cycle; it is the phone's only mode writer.");
-        root.addView(sub);
 
         stateView = new TextView(this);
-        stateView.setPadding(0, pad, 0, 0);
+        stateView.setPadding(0, 0, 0, 0);
         root.addView(stateView);
 
         root.addView(button("Refresh status", v -> refresh()));
@@ -169,7 +159,7 @@ public class MainActivity extends Activity {
         root.addView(svcRow);
 
         TextView adbLabel = new TextView(this);
-        adbLabel.setText("\nADB bridge — endpoint discovery + self-heal");
+        adbLabel.setText("ADB bridge");
         adbLabel.setTextSize(16);
         root.addView(adbLabel);
 
@@ -220,7 +210,7 @@ public class MainActivity extends Activity {
         }));
 
         TextView shellLabel = new TextView(this);
-        shellLabel.setText("\nLocal shell bridge (v1.4) — allowlisted commands over loopback ADB");
+        shellLabel.setText("Local shell");
         shellLabel.setTextSize(16);
         root.addView(shellLabel);
 
@@ -308,7 +298,7 @@ public class MainActivity extends Activity {
         root.addView(shellCheck);
 
         TextView filesLabel = new TextView(this);
-        filesLabel.setText("\nPhone files (v1.24) — Downloads & public folders");
+        filesLabel.setText("Phone files");
         filesLabel.setTextSize(16);
         root.addView(filesLabel);
 
@@ -361,7 +351,7 @@ public class MainActivity extends Activity {
         }));
 
         TextView extLabel = new TextView(this);
-        extLabel.setText("\nExtension pack (v1.5) — device controls");
+        extLabel.setText("Device controls");
         extLabel.setTextSize(16);
         root.addView(extLabel);
 
@@ -431,7 +421,7 @@ public class MainActivity extends Activity {
         }));
 
         TextView screenLabel = new TextView(this);
-        screenLabel.setText("\nScreen sharing (v1.25)");
+        screenLabel.setText("Screen sharing");
         screenLabel.setTextSize(16);
         root.addView(screenLabel);
 
@@ -492,7 +482,7 @@ public class MainActivity extends Activity {
         }));
 
         TextView cameraLabel = new TextView(this);
-        cameraLabel.setText("\nCamera (v1.38)");
+        cameraLabel.setText("Camera");
         cameraLabel.setTextSize(16);
         root.addView(cameraLabel);
 
@@ -544,7 +534,7 @@ public class MainActivity extends Activity {
         }));
 
         TextView vmLabel = new TextView(this);
-        vmLabel.setText("\nVoicemail (optional)");
+        vmLabel.setText("Voicemail");
         vmLabel.setTextSize(16);
         root.addView(vmLabel);
 
@@ -597,7 +587,7 @@ public class MainActivity extends Activity {
         // Routine firing section (v1.35 links; v1.40 live reconciler). Phone only.
         if (!DeviceProfile.isTv(this) && !DeviceProfile.isDuo(this)) {
             TextView rfLabel = new TextView(this);
-            rfLabel.setText("\nRoutine firing (link once, Muse fires by command)");
+            rfLabel.setText("Routine firing");
             rfLabel.setTextSize(16);
             root.addView(rfLabel);
 
@@ -636,21 +626,13 @@ public class MainActivity extends Activity {
                 VdsUi.textPrimary(this));
         pluginsLabel.setPadding(0, (int) VdsUi.dp(this, 16), 0, 0);
         root.addView(pluginsLabel);
-        TextView pluginsHint = VdsUi.text(this,
-                "Muse Device Assistance plugins live in their own apps and never "
-                        + "appear in the app drawer. Open one to manage its "
-                        + "settings; uninstall fires the system uninstall flow.",
-                13, 400, VdsUi.textSecondary(this));
-        pluginsHint.setPadding(0, (int) VdsUi.dp(this, 4), 0,
-                (int) VdsUi.dp(this, 8));
-        root.addView(pluginsHint);
         pluginsRoot = new LinearLayout(this);
         pluginsRoot.setOrientation(LinearLayout.VERTICAL);
         root.addView(pluginsRoot);
         renderPlugins();
 
         TextView pushLabel = new TextView(this);
-        pushLabel.setText("\nPush channels — this device → Muse (you control each one)");
+        pushLabel.setText("Push channels");
         pushLabel.setTextSize(16);
         root.addView(pushLabel);
 
@@ -689,7 +671,7 @@ public class MainActivity extends Activity {
         }
 
         TextView lcLabel = new TextView(this);
-        lcLabel.setText("\nMuse Launcher Pack — local channel");
+        lcLabel.setText("Launcher Pack");
         lcLabel.setTextSize(16);
         root.addView(lcLabel);
 
@@ -716,7 +698,7 @@ public class MainActivity extends Activity {
         }));
 
         TextView settingsLabel = new TextView(this);
-        settingsLabel.setText("\nRelay settings (secret lives only on this phone)");
+        settingsLabel.setText("Relay");
         settingsLabel.setTextSize(16);
         root.addView(settingsLabel);
 
@@ -756,7 +738,7 @@ public class MainActivity extends Activity {
         }));
 
         TextView probeLabel = new TextView(this);
-        probeLabel.setText("\nPhase 0 probe");
+        probeLabel.setText("Probe");
         probeLabel.setTextSize(16);
         root.addView(probeLabel);
 
@@ -774,7 +756,7 @@ public class MainActivity extends Activity {
         root.addView(probeView);
 
         TextView logLabel = new TextView(this);
-        logLabel.setText("\nBridge log (latest 40)");
+        logLabel.setText("Log");
         logLabel.setTextSize(16);
         root.addView(logLabel);
 
@@ -783,9 +765,23 @@ public class MainActivity extends Activity {
         logView.setTextIsSelectable(true);
         root.addView(logView);
 
+        // Suite design system: group sections into cards under muted
+        // headers, restyle the whole tree, floating pill nav.
+        java.util.Map<String, View> sectionHeaders = regroupSections(root);
+        VdsUi.applyTree(this, root);
+        // Header row (suite spec, Samsung form): title left, real
+        // action icons right on the same line, scrolls with content.
+        // Inserted after applyTree so the 22sp title is not restyled.
+        root.addView(buildHeader(), 0);
+        root.setBackgroundColor(VdsUi.bg(this));
+        root.setPadding(pad, pad, pad, (int) VdsUi.dp(this, 132));
         ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(VdsUi.bg(this));
         scroll.addView(root);
-        setContentView(scroll);
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.addView(scroll);
+        frame.addView(buildPillNav(scroll, sectionHeaders));
+        setContentView(frame);
         refresh();
     }
 
@@ -998,6 +994,206 @@ public class MainActivity extends Activity {
                         : "not granted — self-heal cannot re-enable wireless debugging. "
                         + "Tap \"Grant secure settings\" to fix it through the paired loopback shell.");
         return note == null || note.isEmpty() ? s : s + "\n" + note;
+    }
+
+
+    /**
+     * Suite layout pass: the flat child sequence built above becomes
+     * muted section headers over 20dp cards (flat rows inside). The
+     * first group is Status; the Plugins group keeps its own cards
+     * unwrapped. Listeners and view state are preserved by re-adding
+     * the same view instances.
+     */
+    private java.util.Map<String, View> regroupSections(LinearLayout root) {
+        java.util.List<View> children = new java.util.ArrayList<>();
+        for (int i = 0; i < root.getChildCount(); i++) {
+            children.add(root.getChildAt(i));
+        }
+        root.removeAllViews();
+        java.util.Map<String, View> headers = new java.util.LinkedHashMap<>();
+        String current = "Status";
+        LinearLayout card = null;
+        boolean prevCheckbox = false;
+        for (View child : children) {
+            boolean isHeader = child instanceof TextView
+                    && !(child instanceof android.widget.CheckBox)
+                    && !(child instanceof Button)
+                    && !(child instanceof EditText)
+                    && Math.abs(((TextView) child).getTextSize()
+                            / getResources().getDisplayMetrics().scaledDensity
+                            - 16f) < 0.6f;
+            boolean isPlugins = child instanceof TextView
+                    && "Plugins".equals(String.valueOf(((TextView) child).getText()));
+            if (isHeader || isPlugins) {
+                current = String.valueOf(((TextView) child).getText()).trim();
+                TextView header = VdsUi.sectionHeader(this, current);
+                if (headers.isEmpty()) {
+                    header.setPadding((int) VdsUi.dp(this, 4), 0,
+                            (int) VdsUi.dp(this, 4), (int) VdsUi.dp(this, 8));
+                }
+                root.addView(header);
+                headers.put(current, header);
+                card = isPlugins ? null : VdsUi.card(this);
+                if (card != null) root.addView(card);
+                prevCheckbox = false;
+                continue;
+            }
+            if (card == null && !headers.containsKey(current)) {
+                TextView header = VdsUi.sectionHeader(this, current);
+                header.setPadding((int) VdsUi.dp(this, 4), 0,
+                        (int) VdsUi.dp(this, 4), (int) VdsUi.dp(this, 8));
+                root.addView(header);
+                headers.put(current, header);
+                card = VdsUi.card(this);
+                root.addView(card);
+            }
+            if (child == pluginsRoot) {
+                root.addView(child);
+                card = null;
+                prevCheckbox = false;
+                continue;
+            }
+            if (card == null) {
+                card = VdsUi.card(this);
+                root.addView(card);
+            }
+            boolean isCheckbox = child instanceof android.widget.CheckBox;
+            if (isCheckbox && prevCheckbox) card.addView(VdsUi.divider(this));
+            prevCheckbox = isCheckbox;
+            card.addView(child);
+        }
+        return headers;
+    }
+
+    /** Header row (suite spec, Samsung form, Jonathan's correction
+     *  2026-12-16): title left at 22sp medium, real action icons
+     *  right on the same line. The spaces no-title rule does not
+     *  carry to native apps, which have no Muse app bar. */
+    private View buildHeader() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView title = VdsUi.text(this, "Device Assistance", 22, 600,
+                VdsUi.textPrimary(this));
+        title.setPadding((int) VdsUi.dp(this, 4), 0, 0, 0);
+        row.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.ImageButton refreshBtn =
+                new android.widget.ImageButton(this);
+        android.graphics.drawable.Drawable icon = getDrawable(
+                R.drawable.ic_header_refresh);
+        if (icon != null) {
+            icon = icon.mutate();
+            icon.setTint(VdsUi.textPrimary(this));
+            refreshBtn.setImageDrawable(icon);
+        }
+        refreshBtn.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        refreshBtn.setContentDescription("Refresh status");
+        int s = (int) VdsUi.dp(this, 44);
+        refreshBtn.setLayoutParams(new LinearLayout.LayoutParams(s, s));
+        refreshBtn.setOnClickListener(v -> refresh());
+        row.addView(refreshBtn);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, (int) VdsUi.dp(this, 8), 0,
+                (int) VdsUi.dp(this, 4));
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    /** Floating pill nav (suite spec): card surface, full radius,
+     *  5dp padding, 4dp gap, 14dp from bottom, 52dp tall buttons,
+     *  each a 21dp icon over its 12sp label. The icon is mandatory
+     *  on every button (Jonathan's correction, 2026-12-16): this
+     *  nav shipped label-only because a plain Button renders text
+     *  only, so the icon rides as a top compound drawable, tinted
+     *  to the state text color in styleNavButton. */
+    private View buildPillNav(ScrollView scroll,
+            java.util.Map<String, View> headers) {
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setColor(VdsUi.cardBg(this));
+        bg.setCornerRadius(VdsUi.dp(this, 500));
+        bg.setStroke(Math.max(1, (int) VdsUi.dp(this, 1)), VdsUi.border(this));
+        nav.setBackground(bg);
+        int p5 = (int) VdsUi.dp(this, 5);
+        nav.setPadding(p5, p5, p5, p5);
+        String[] labels = {"Status", "Plugins", "Relay", "Log"};
+        int[] icons = {R.drawable.ic_nav_status,
+                R.drawable.ic_nav_plugins, R.drawable.ic_nav_relay,
+                R.drawable.ic_nav_log};
+        Button[] buttons = new Button[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            Button b = new Button(this);
+            b.setText(labels[i]);
+            b.setTextSize(12);
+            b.setAllCaps(false);
+            b.setTag(icons[i]);
+            b.setCompoundDrawablePadding((int) VdsUi.dp(this, 2));
+            b.setMinWidth((int) VdsUi.dp(this, 86));
+            b.setMinimumWidth((int) VdsUi.dp(this, 86));
+            b.setMinHeight((int) VdsUi.dp(this, 52));
+            b.setMinimumHeight((int) VdsUi.dp(this, 52));
+            b.setPadding((int) VdsUi.dp(this, 16), (int) VdsUi.dp(this, 7),
+                    (int) VdsUi.dp(this, 16), (int) VdsUi.dp(this, 7));
+            b.setStateListAnimator(null);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.setMargins((int) VdsUi.dp(this, 4), 0, 0, 0);
+            b.setLayoutParams(lp);
+            b.setOnClickListener(v -> {
+                for (int j = 0; j < buttons.length; j++) {
+                    styleNavButton(buttons[j], j == idx);
+                }
+                View header = headers.get(labels[idx]);
+                if (header != null) {
+                    scroll.post(() -> scroll.smoothScrollTo(0, header.getTop()));
+                }
+            });
+            buttons[i] = b;
+            nav.addView(b);
+        }
+        styleNavButton(buttons[0], true);
+        for (int i = 1; i < buttons.length; i++) styleNavButton(buttons[i], false);
+        android.widget.FrameLayout.LayoutParams flp =
+                new android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                        android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                        android.view.Gravity.BOTTOM
+                                | android.view.Gravity.CENTER_HORIZONTAL);
+        flp.setMargins(0, 0, 0, (int) VdsUi.dp(this, 14));
+        nav.setLayoutParams(flp);
+        return nav;
+    }
+
+    private void styleNavButton(Button b, boolean active) {
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable.GradientDrawable();
+        g.setColor(active ? VdsUi.selectedFill(this)
+                : android.graphics.Color.TRANSPARENT);
+        g.setCornerRadius(VdsUi.dp(this, 500));
+        b.setBackground(g);
+        b.setTypeface(VdsUi.weight(active ? 600 : 500));
+        int color = active ? VdsUi.textPrimary(this)
+                : VdsUi.textSecondary(this);
+        b.setTextColor(color);
+        Object tag = b.getTag();
+        if (tag instanceof Integer) {
+            android.graphics.drawable.Drawable icon =
+                    getDrawable((Integer) tag);
+            if (icon != null) {
+                icon = icon.mutate();
+                icon.setTint(color);
+                int size = (int) VdsUi.dp(this, 21);
+                icon.setBounds(0, 0, size, size);
+                b.setCompoundDrawables(null, icon, null, null);
+            }
+        }
     }
 
     private Button button(String label, View.OnClickListener onClick) {
