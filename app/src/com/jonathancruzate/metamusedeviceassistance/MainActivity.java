@@ -60,6 +60,22 @@ public class MainActivity extends Activity {
     private EditText baseUrlField;
     private EditText secretField;
 
+    // Wide layout state (v1.56.4, LayoutPolicy 600dp+): section
+    // units extracted from the regrouped root, shown one at a
+    // time in the detail card. Null/false on phone width.
+    private java.util.List<String> wideUnitNames;
+    private java.util.List<java.util.List<View>> wideUnitViews;
+    private int[] wideAnchorUnits;
+    private LinearLayout wideDetailCol;
+    private ScrollView wideDetailScroll;
+    private ScrollView wideListScroll;
+    private LinearLayout wideRail;
+    private LinearLayout[] wideRailItems;
+    private LinearLayout wideBurger;
+    private View[] wideListRows;
+    private boolean railExpanded;
+    private int selectedUnit;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -769,19 +785,30 @@ public class MainActivity extends Activity {
         // headers, restyle the whole tree, floating pill nav.
         java.util.Map<String, View> sectionHeaders = regroupSections(root);
         VdsUi.applyTree(this, root);
-        // Header row (suite spec, Samsung form): title left, real
-        // action icons right on the same line, scrolls with content.
-        // Inserted after applyTree so the 22sp title is not restyled.
-        root.addView(buildHeader(), 0);
         root.setBackgroundColor(VdsUi.bg(this));
-        root.setPadding(pad, pad, pad, (int) VdsUi.dp(this, 132));
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(VdsUi.bg(this));
-        scroll.addView(root);
-        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
-        frame.addView(scroll);
-        frame.addView(buildPillNav(scroll, sectionHeaders));
-        setContentView(frame);
+        if (LayoutPolicy.isWide(
+                getResources().getConfiguration().screenWidthDp)) {
+            // Wide/foldable form (suite spec): icon rail left,
+            // list pane carrying the header row, selected
+            // section as the detail rounded card. No floating
+            // pill nav; the rail carries the same destinations.
+            setContentView(buildWideRoot(root, pad));
+        } else {
+            // Header row (suite spec, Samsung form): title left,
+            // real action icons right on the same line, scrolls
+            // with content. Inserted after applyTree so the 22sp
+            // title is not restyled.
+            root.addView(buildHeader(), 0);
+            root.setPadding(pad, pad, pad, (int) VdsUi.dp(this, 132));
+            ScrollView scroll = new ScrollView(this);
+            scroll.setBackgroundColor(VdsUi.bg(this));
+            scroll.addView(root);
+            android.widget.FrameLayout frame =
+                    new android.widget.FrameLayout(this);
+            frame.addView(scroll);
+            frame.addView(buildPillNav(scroll, sectionHeaders));
+            setContentView(frame);
+        }
         refresh();
     }
 
@@ -1169,6 +1196,337 @@ public class MainActivity extends Activity {
         flp.setMargins(0, 0, 0, (int) VdsUi.dp(this, 14));
         nav.setLayoutParams(flp);
         return nav;
+    }
+
+    /**
+     * Wide root (v1.56.4, suite spec at 600dp+ granted width):
+     * icon rail | list pane (header row + section list, scrolling)
+     * | detail rounded card holding the selected section's own
+     * views. The regrouped phone root is split into section units
+     * (muted header plus its card, Plugins header plus its root);
+     * the same view instances move into the detail card, so
+     * listeners, field text, and refresh targets are untouched.
+     * Rail destinations are the pill nav's four (Status, Plugins,
+     * Relay, Log) with the same labels and icons; Relay and Log
+     * are secondary, behind the dotted separator.
+     */
+    private View buildWideRoot(LinearLayout contentRoot, int pad) {
+        wideUnitNames = new java.util.ArrayList<>();
+        wideUnitViews = new java.util.ArrayList<>();
+        java.util.List<View> current = null;
+        for (int i = 0; i < contentRoot.getChildCount(); i++) {
+            View child = contentRoot.getChildAt(i);
+            if (isSectionHeader(child)) {
+                wideUnitNames.add(String.valueOf(
+                        ((TextView) child).getText()).trim());
+                current = new java.util.ArrayList<>();
+                wideUnitViews.add(current);
+            } else if (current == null) {
+                wideUnitNames.add("Status");
+                current = new java.util.ArrayList<>();
+                wideUnitViews.add(current);
+            }
+            current.add(child);
+        }
+        contentRoot.removeAllViews();
+        String[] labels = {"Status", "Plugins", "Relay", "Log"};
+        wideAnchorUnits = new int[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            wideAnchorUnits[i] = Math.max(0,
+                    wideUnitNames.indexOf(labels[i]));
+        }
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setBackgroundColor(VdsUi.bg(this));
+        root.addView(buildRail(labels));
+
+        LinearLayout listCol = new LinearLayout(this);
+        listCol.setOrientation(LinearLayout.VERTICAL);
+        listCol.setPadding(pad, pad, (int) VdsUi.dp(this, 8), pad);
+        listCol.addView(buildHeader());
+        wideListRows = new View[wideUnitNames.size()];
+        for (int i = 0; i < wideUnitNames.size(); i++) {
+            final int idx = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setContentDescription(wideUnitNames.get(i));
+            row.setMinimumHeight((int) VdsUi.dp(this, 52));
+            row.setPadding((int) VdsUi.dp(this, 14), 0,
+                    (int) VdsUi.dp(this, 14), 0);
+            TextView name = VdsUi.text(this, wideUnitNames.get(i), 16,
+                    500, VdsUi.textPrimary(this));
+            row.addView(name, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (int) VdsUi.dp(this, 52));
+            lp.setMargins(0, (int) VdsUi.dp(this, 2), 0,
+                    (int) VdsUi.dp(this, 2));
+            row.setLayoutParams(lp);
+            row.setOnClickListener(v -> selectUnit(idx));
+            wideListRows[i] = row;
+            listCol.addView(row);
+        }
+        wideListScroll = new ScrollView(this);
+        wideListScroll.setBackgroundColor(VdsUi.bg(this));
+        wideListScroll.addView(listCol);
+        wideListScroll.setLayoutParams(new LinearLayout.LayoutParams(
+                (int) VdsUi.dp(this, LayoutPolicy.listPaneWidthDp(
+                        getResources().getConfiguration().screenWidthDp,
+                        railExpanded)),
+                LinearLayout.LayoutParams.MATCH_PARENT));
+        root.addView(wideListScroll);
+
+        wideDetailCol = new LinearLayout(this);
+        wideDetailCol.setOrientation(LinearLayout.VERTICAL);
+        wideDetailCol.setPadding(pad, pad, pad, pad);
+        wideDetailScroll = new ScrollView(this);
+        wideDetailScroll.addView(wideDetailCol);
+        // Detail as the one large rounded card (28dp radius).
+        android.graphics.drawable.GradientDrawable card =
+                new android.graphics.drawable.GradientDrawable();
+        card.setColor(VdsUi.cardBg(this));
+        card.setCornerRadius(VdsUi.dp(this, 28));
+        card.setStroke(Math.max(1, (int) VdsUi.dp(this, 1)),
+                VdsUi.border(this));
+        android.widget.FrameLayout detailCard =
+                new android.widget.FrameLayout(this);
+        detailCard.setBackground(card);
+        detailCard.setClipToOutline(true);
+        detailCard.addView(wideDetailScroll,
+                new android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        int m = (int) VdsUi.dp(this, 12);
+        detailLp.setMargins(0, m, m, m);
+        detailCard.setLayoutParams(detailLp);
+        root.addView(detailCard);
+
+        selectUnit(0);
+        return root;
+    }
+
+    /** Regrouped section headers are the 13sp muted TextViews. */
+    private boolean isSectionHeader(View child) {
+        if (!(child instanceof TextView)
+                || child instanceof android.widget.CheckBox
+                || child instanceof Button
+                || child instanceof EditText) {
+            return false;
+        }
+        float sp = ((TextView) child).getTextSize()
+                / getResources().getDisplayMetrics().scaledDensity;
+        return Math.abs(sp - 13f) < 0.6f;
+    }
+
+    /** Show one section unit in the detail card; sync list row
+     *  and rail destination selection. Views move, never rebuild. */
+    private void selectUnit(int idx) {
+        if (wideUnitViews == null || idx < 0
+                || idx >= wideUnitViews.size()) {
+            return;
+        }
+        selectedUnit = idx;
+        wideDetailCol.removeAllViews();
+        for (View v : wideUnitViews.get(idx)) {
+            if (v.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) v.getParent()).removeView(v);
+            }
+            if (isSectionHeader(v)) {
+                v.setPadding((int) VdsUi.dp(this, 4), 0,
+                        (int) VdsUi.dp(this, 4),
+                        (int) VdsUi.dp(this, 8));
+            }
+            wideDetailCol.addView(v);
+        }
+        wideDetailScroll.post(() -> wideDetailScroll.scrollTo(0, 0));
+        for (int i = 0; i < wideListRows.length; i++) {
+            styleListRow(wideListRows[i], i == idx);
+        }
+        int anchor = 0;
+        for (int i = 0; i < wideAnchorUnits.length; i++) {
+            if (wideAnchorUnits[i] <= idx) anchor = i;
+        }
+        for (int i = 0; i < wideRailItems.length; i++) {
+            styleRailItem(wideRailItems[i], i == anchor);
+        }
+    }
+
+    private void styleListRow(View row, boolean active) {
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable.GradientDrawable();
+        g.setColor(active ? VdsUi.selectedFill(this)
+                : android.graphics.Color.TRANSPARENT);
+        g.setCornerRadius(VdsUi.dp(this, 20));
+        row.setBackground(g);
+        if (row instanceof LinearLayout
+                && ((LinearLayout) row).getChildCount() > 0
+                && ((LinearLayout) row).getChildAt(0) instanceof TextView) {
+            TextView t = (TextView) ((LinearLayout) row).getChildAt(0);
+            t.setTypeface(VdsUi.weight(active ? 600 : 500));
+            t.setTextColor(active ? VdsUi.textPrimary(this)
+                    : VdsUi.textSecondary(this));
+        }
+    }
+
+    /** Icon rail (wide): hamburger top expanding labels in place,
+     *  selected destination in a light rounded pill, dotted
+     *  separator before the secondary destinations. */
+    private View buildRail(String[] labels) {
+        int[] icons = {R.drawable.ic_nav_status,
+                R.drawable.ic_nav_plugins, R.drawable.ic_nav_relay,
+                R.drawable.ic_nav_log};
+        wideRail = new LinearLayout(this);
+        wideRail.setOrientation(LinearLayout.VERTICAL);
+        wideRail.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        wideRail.setBackgroundColor(VdsUi.bg(this));
+        int p = (int) VdsUi.dp(this, 8);
+        wideRail.setPadding(p, p, p, p);
+        wideRail.setLayoutParams(new LinearLayout.LayoutParams(
+                (int) VdsUi.dp(this,
+                        LayoutPolicy.railWidthDp(railExpanded)),
+                LinearLayout.LayoutParams.MATCH_PARENT));
+        wideBurger = railItem(R.drawable.ic_menu, "Menu",
+                () -> toggleRail());
+        wideBurger.setContentDescription("Expand menu");
+        wideRail.addView(wideBurger);
+        wideRailItems = new LinearLayout[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            if (i == 2) wideRail.addView(dottedSeparator());
+            final int idx = i;
+            wideRailItems[i] = railItem(icons[i], labels[i],
+                    () -> selectUnit(wideAnchorUnits[idx]));
+            wideRail.addView(wideRailItems[i]);
+        }
+        styleRailItem(wideBurger, false);
+        return wideRail;
+    }
+
+    private LinearLayout railItem(int iconRes, String label,
+            Runnable onTap) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.HORIZONTAL);
+        item.setGravity(android.view.Gravity.CENTER_VERTICAL
+                | android.view.Gravity.CENTER);
+        item.setContentDescription(label);
+        item.setClickable(true);
+        item.setFocusable(true);
+        item.setMinimumHeight((int) VdsUi.dp(this, 48));
+        android.widget.ImageView icon = new android.widget.ImageView(this);
+        android.graphics.drawable.Drawable d = getDrawable(iconRes);
+        if (d != null) icon.setImageDrawable(d.mutate());
+        icon.setLayoutParams(new LinearLayout.LayoutParams(
+                (int) VdsUi.dp(this, 24), (int) VdsUi.dp(this, 24)));
+        item.addView(icon);
+        TextView t = VdsUi.text(this, label, 15, 500,
+                VdsUi.textPrimary(this));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        tlp.setMargins((int) VdsUi.dp(this, 12), 0, 0, 0);
+        t.setLayoutParams(tlp);
+        t.setVisibility(railExpanded ? View.VISIBLE : View.GONE);
+        item.addView(t);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (int) VdsUi.dp(this, 52));
+        lp.setMargins(0, (int) VdsUi.dp(this, 2), 0,
+                (int) VdsUi.dp(this, 2));
+        item.setLayoutParams(lp);
+        item.setPadding((int) VdsUi.dp(this, 8), 0,
+                (int) VdsUi.dp(this, 8), 0);
+        item.setOnClickListener(v -> onTap.run());
+        return item;
+    }
+
+    /** Hamburger toggle: widen the rail and show labels in place;
+     *  content views are never rebuilt, so field text survives. */
+    private void toggleRail() {
+        railExpanded = !railExpanded;
+        wideRail.setLayoutParams(new LinearLayout.LayoutParams(
+                (int) VdsUi.dp(this,
+                        LayoutPolicy.railWidthDp(railExpanded)),
+                LinearLayout.LayoutParams.MATCH_PARENT));
+        wideListScroll.setLayoutParams(new LinearLayout.LayoutParams(
+                (int) VdsUi.dp(this, LayoutPolicy.listPaneWidthDp(
+                        getResources().getConfiguration().screenWidthDp,
+                        railExpanded)),
+                LinearLayout.LayoutParams.MATCH_PARENT));
+        LinearLayout[] all = new LinearLayout[wideRailItems.length + 1];
+        all[0] = wideBurger;
+        System.arraycopy(wideRailItems, 0, all, 1,
+                wideRailItems.length);
+        for (LinearLayout item : all) {
+            item.setGravity(android.view.Gravity.CENTER_VERTICAL
+                    | (railExpanded ? android.view.Gravity.START
+                            : android.view.Gravity.CENTER));
+            item.setPadding((int) VdsUi.dp(this, railExpanded ? 14 : 8),
+                    0, (int) VdsUi.dp(this, 8), 0);
+            if (item.getChildCount() > 1) {
+                item.getChildAt(1).setVisibility(
+                        railExpanded ? View.VISIBLE : View.GONE);
+            }
+        }
+        wideBurger.setContentDescription(railExpanded
+                ? "Collapse menu" : "Expand menu");
+    }
+
+    /** Selected: light rounded pill. Inactive: transparent. */
+    private void styleRailItem(LinearLayout item, boolean active) {
+        if (item == null) return;
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable.GradientDrawable();
+        g.setColor(active ? VdsUi.selectedFill(this)
+                : android.graphics.Color.TRANSPARENT);
+        g.setCornerRadius(VdsUi.dp(this, 500));
+        item.setBackground(g);
+        int color = active ? VdsUi.textPrimary(this)
+                : VdsUi.textSecondary(this);
+        for (int i = 0; i < item.getChildCount(); i++) {
+            View c = item.getChildAt(i);
+            if (c instanceof android.widget.ImageView) {
+                ((android.widget.ImageView) c).setImageTintList(
+                        android.content.res.ColorStateList.valueOf(color));
+            } else if (c instanceof TextView) {
+                TextView t = (TextView) c;
+                t.setTextColor(color);
+                t.setTypeface(VdsUi.weight(active ? 600 : 500));
+            }
+        }
+    }
+
+    /** Dotted separator before secondary destinations. */
+    private View dottedSeparator() {
+        View v = new View(this) {
+            @Override
+            protected void onDraw(android.graphics.Canvas canvas) {
+                super.onDraw(canvas);
+                android.graphics.Paint paint = new android.graphics.Paint(
+                        android.graphics.Paint.ANTI_ALIAS_FLAG);
+                paint.setColor(VdsUi.textSecondary(getContext()));
+                float y = getHeight() / 2f;
+                float r = VdsUi.dp(getContext(), 1.5f);
+                float step = VdsUi.dp(getContext(), 8);
+                float inset = VdsUi.dp(getContext(), 10);
+                for (float x = inset; x <= getWidth() - inset;
+                        x += step) {
+                    canvas.drawCircle(x, y, r, paint);
+                }
+            }
+        };
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (int) VdsUi.dp(this, 16));
+        lp.setMargins(0, (int) VdsUi.dp(this, 6), 0,
+                (int) VdsUi.dp(this, 6));
+        v.setLayoutParams(lp);
+        return v;
     }
 
     private void styleNavButton(Button b, boolean active) {
