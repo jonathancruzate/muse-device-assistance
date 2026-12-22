@@ -34,16 +34,36 @@ import rikka.shizuku.Shizuku;
  *
  * Mutual healing: Shizuku dies on reboot; when it is installed
  * but not running and the loopback shell lane is ready, tick()
- * restarts it through its own start script over loopback —
- * bounded (one attempt per 30 min, logged, reported).
+ * restarts it over loopback by executing Shizuku's own native
+ * starter (libshizuku.so in its native library dir) — bounded
+ * (one attempt per 30 min, logged, reported). v1.57.1: the
+ * v1.57.0 heal ran a start.sh under Shizuku's external data dir;
+ * Shizuku 13.6.0 writes no such script (verified on the Fold8
+ * 2026-12-22: external data dir empty, heal result
+ * start_script_ran_not_running). libshizuku.so is the proven
+ * starter: it kills any old server, sets CLASSPATH to the
+ * manager APK, and execs app_process --nice-name=shizuku_server
+ * rikka.shizuku.server.ShizukuService (strings-verified in the
+ * installed APK and live-proven by a coordinated restart the
+ * same day, new server pid as shell, grants intact).
  */
 public final class ShizukuBoost {
     private ShizukuBoost() {}
 
     public static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
-    private static final String START_SCRIPT =
-            "/storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh";
     private static final long HEAL_MIN_INTERVAL_MS = 30 * 60_000L;
+
+    /** Absolute path of Shizuku's native starter, or null. */
+    private static String starterPath(Context ctx) {
+        try {
+            String dir = ctx.getPackageManager()
+                    .getApplicationInfo(SHIZUKU_PKG, 0).nativeLibraryDir;
+            if (dir == null || dir.isEmpty()) return null;
+            return dir + "/libshizuku.so";
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
     // ---- detection ----------------------------------------------------
 
@@ -386,10 +406,12 @@ public final class ShizukuBoost {
 
     /**
      * Bridge-cycle tick: Shizuku installed but not running + the
-     * loopback shell lane ready -> restart Shizuku through its own
-     * start script over loopback. Bounded: one attempt per 30 min.
-     * Never grants permission; a restarted server still needs the
-     * grant Jonathan already gave (grants persist in Shizuku).
+     * loopback shell lane ready -> restart Shizuku by executing
+     * its native starter (libshizuku.so) over loopback. Bounded:
+     * one attempt per 30 min. Never grants permission; a
+     * restarted server still needs the grant Jonathan already
+     * gave (grants persist in Shizuku's server config,
+     * /data/user_de/0/com.android.shell/shizuku.json).
      */
     public static void tick(Context ctx) {
         try {
@@ -412,15 +434,46 @@ public final class ShizukuBoost {
             long attempts = Store.getLong(ctx, Store.K_SHIZUKU_HEAL_ATTEMPTS, 0) + 1;
             Store.put(ctx, Store.K_SHIZUKU_HEAL_ATTEMPTS, attempts);
             Store.put(ctx, Store.K_SHIZUKU_HEAL_AT, now);
+            String starter = starterPath(ctx);
+            if (starter == null) {
+                Store.put(ctx, Store.K_SHIZUKU_HEAL_RESULT,
+                        "starter_path_unavailable");
+                BridgeLog.log(ctx, "SHIZUKU",
+                        "restart attempt " + attempts
+                                + " -> starter_path_unavailable");
+                return;
+            }
+            // Binder delivery goes to a client app when its process
+            // starts; a server restarted under an already-running
+            // DA process leaves pingBinder false even though the
+            // server is up (verified live 2026-12-22). Never
+            // restart a live server chasing our own binder: check
+            // the process first and stand down if it exists. The
+            // binder lands on DA's next process start (install,
+            // reboot, relaunch).
+            LoopbackAdb.Result pid = LoopbackAdb.execute(ctx,
+                    new String[]{"pidof", "shizuku_server"});
+            if (pid.ok && pid.stdoutTail != null
+                    && !pid.stdoutTail.trim().isEmpty()) {
+                Store.put(ctx, Store.K_SHIZUKU_HEAL_RESULT,
+                        "server_running_binder_pending");
+                BridgeLog.log(ctx, "SHIZUKU",
+                        "server process present (pid "
+                                + pid.stdoutTail.trim()
+                                + ") but binder not delivered to this "
+                                + "process; not restarting");
+                return;
+            }
             BridgeLog.log(ctx, "SHIZUKU", "installed but not running; "
-                    + "restart attempt " + attempts + " via loopback start script");
+                    + "restart attempt " + attempts
+                    + " via loopback libshizuku.so starter");
             LoopbackAdb.Result r = LoopbackAdb.execute(ctx,
-                    new String[]{"sh", START_SCRIPT});
+                    new String[]{starter});
             boolean running = false;
             try { running = Shizuku.pingBinder(); } catch (Exception ignored) {}
             String result = running ? "restarted"
-                    : (r.ok ? "start_script_ran_not_running"
-                            : "start_script_failed:" + r.error);
+                    : (r.ok ? "starter_ran_binder_pending"
+                            : "starter_failed:" + r.error);
             Store.put(ctx, Store.K_SHIZUKU_HEAL_RESULT, result);
             BridgeLog.log(ctx, "SHIZUKU", "restart attempt " + attempts
                     + " -> " + result);
