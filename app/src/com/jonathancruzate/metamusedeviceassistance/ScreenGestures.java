@@ -36,6 +36,10 @@ public final class ScreenGestures {
     public static final int SHOT_MAX_EDGE = 1080;
     public static final int SHOT_QUALITY = 68;
 
+    /** v1.57.0: which lane ran the last input verb ("shizuku" |
+     *  "accessibility"), so command results name their lane. */
+    public static volatile String lastLane = "accessibility";
+
     public static VoiceAccessibilityService service() {
         return VoiceAccessibilityService.instance;
     }
@@ -69,11 +73,20 @@ public final class ScreenGestures {
 
     /** One tap at normalized coords. Returns null on success. */
     public static String tap(Context ctx, int nx, int ny) {
-        VoiceAccessibilityService s = service();
-        if (s == null) return "accessibility_not_running";
         int[] d = displaySize(ctx);
         if (d == null) return "no_display_metrics";
         int px = toPx(nx, d[0]), py = toPx(ny, d[1]);
+        // v1.57.0 tier 2 first: shell-identity injection when the
+        // Shizuku boost is on; any failure falls back to tier 0.
+        if (ShizukuBoost.boostOn(ctx)
+                && ShizukuBoost.tapPx(ctx, px, py) == null) {
+            lastLane = "shizuku";
+            TakeoverUi.tapFx(ctx, px, py);
+            return null;
+        }
+        VoiceAccessibilityService s = service();
+        if (s == null) return "accessibility_not_running";
+        lastLane = "accessibility";
         String err = s.screenTapPx(px, py);
         // v1.43: a dispatched tap is VISIBLE (takeover indicator).
         if (err == null) TakeoverUi.tapFx(ctx, px, py);
@@ -82,12 +95,19 @@ public final class ScreenGestures {
 
     /** One stroke between normalized coords. Returns null on success. */
     public static String swipe(Context ctx, int nx1, int ny1, int nx2, int ny2, int ms) {
-        VoiceAccessibilityService s = service();
-        if (s == null) return "accessibility_not_running";
         int[] d = displaySize(ctx);
         if (d == null) return "no_display_metrics";
         int x1 = toPx(nx1, d[0]), y1 = toPx(ny1, d[1]);
         int x2 = toPx(nx2, d[0]), y2 = toPx(ny2, d[1]);
+        if (ShizukuBoost.boostOn(ctx)
+                && ShizukuBoost.swipePx(ctx, x1, y1, x2, y2, ms) == null) {
+            lastLane = "shizuku";
+            TakeoverUi.swipeFx(ctx, x1, y1, x2, y2, ms);
+            return null;
+        }
+        VoiceAccessibilityService s = service();
+        if (s == null) return "accessibility_not_running";
+        lastLane = "accessibility";
         String err = s.screenSwipePx(x1, y1, x2, y2, ms);
         // v1.43: a dispatched swipe draws its trail (takeover UI).
         if (err == null) TakeoverUi.swipeFx(ctx, x1, y1, x2, y2, ms);
@@ -97,8 +117,15 @@ public final class ScreenGestures {
     /** A global action by wire name (gate-validated vocabulary).
      *  Returns null on success. */
     public static String key(Context ctx, String name) {
+        if (ShizukuBoost.boostOn(ctx)
+                && ShizukuBoost.key(ctx, name) == null) {
+            lastLane = "shizuku";
+            TakeoverUi.keyFx(ctx, name);
+            return null;
+        }
         VoiceAccessibilityService s = service();
         if (s == null) return "accessibility_not_running";
+        lastLane = "accessibility";
         boolean ok = s.screenGlobal(name);
         // v1.43: no point to draw for a global key; the pill speaks.
         if (ok) TakeoverUi.keyFx(ctx, name);

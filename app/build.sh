@@ -15,8 +15,8 @@ BT="$SDK/build-tools/35.0.0"
 ANDROID_JAR="$SDK/platforms/android-35/android.jar"
 KS="keystore/musephonebridge.keystore"
 KS_PASS_FILE="keystore/keystore-password.txt"
-VERSION_CODE=86
-VERSION_NAME="1.56.4"
+VERSION_CODE=87
+VERSION_NAME="1.57.0"
 PKG_PATH="com/jonathancruzate/metamusedeviceassistance"
 
 rm -rf build
@@ -88,7 +88,9 @@ for libcls in "Lio/github/muntashirakon/adb/AbsAdbConnectionManager;" \
               "Lcom/google/android/gms/wearable/Wearable;" \
               "Lcom/google/android/gms/wearable/ChannelClient;" \
               "Lcom/google/android/gms/wearable/WearableListenerService;" \
-              "Landroidx/collection/ArrayMap;"; do
+              "Landroidx/collection/ArrayMap;" \
+              "Lrikka/shizuku/Shizuku;" \
+              "Lrikka/shizuku/ShizukuProvider;"; do
   grep -q "Class descriptor.*$libcls" build/dexdump.txt \
     || { echo "GUARD FAIL: library class $libcls missing from dex" >&2; exit 1; }
 done

@@ -334,6 +334,17 @@ public final class Store {
     // camera_status always answers. These keys are bookkeeping only:
     // enable belief, last capture time, last outcome, last image hash.
     public static final String K_CAMERA_ENABLED = "camera_enabled";   // module switch (default false)
+    // v1.57.0 Shizuku optional boost tier (ShizukuBoost): heal
+    // bookkeeping + last boosted lane evidence. No enable switch:
+    // the boost is on exactly when Shizuku is installed+running+
+    // granted, off otherwise, with no nag in either state.
+    public static final String K_SHIZUKU_HEAL_AT = "shizuku_heal_at";
+    public static final String K_SHIZUKU_HEAL_NEXT_AT = "shizuku_heal_next_at";
+    public static final String K_SHIZUKU_HEAL_ATTEMPTS = "shizuku_heal_attempts";
+    public static final String K_SHIZUKU_HEAL_RESULT = "shizuku_heal_result";
+    public static final String K_SHIZUKU_LAST_LANE = "shizuku_last_lane";
+    public static final String K_SHIZUKU_LAST_VERB = "shizuku_last_verb";
+    public static final String K_SHIZUKU_LAST_AT = "shizuku_last_at";
     public static final String K_CAMERA_LAST_SNAP_AT = "camera_last_snap_at"; // epoch ms of last successful capture
     public static final String K_CAMERA_LAST_STATUS = "camera_last_status";   // last outcome (short string)
     public static final String K_CAMERA_LAST_SHA = "camera_last_sha";         // sha256 of the last captured JPEG

@@ -44,6 +44,8 @@ public class MainActivity extends Activity {
     private TextView cameraView;
     private android.widget.CheckBox cameraCheck;
     private boolean syncingCameraCheck;
+    private TextView boostView;
+    private android.widget.Button boostButton;
     private TextView vmView;
     private android.widget.CheckBox vmCheck;
     private boolean syncingVmCheck;
@@ -548,6 +550,38 @@ public class MainActivity extends Activity {
                 });
             }).start();
         }));
+
+        // ---- Shizuku boost section (v1.57.0): OPTIONAL tier 2.
+        // Quiet when Shizuku is absent (one status line, no nag);
+        // one-tap grant REQUEST when installed+running+ungranted.
+        // The grant itself is Jonathan's tap inside Shizuku.
+        TextView boostLabel = new TextView(this);
+        boostLabel.setText("Shizuku boost (optional)");
+        boostLabel.setTextSize(16);
+        root.addView(boostLabel);
+
+        TextView boostHint = new TextView(this);
+        boostHint.setText("Optional setup step: if Shizuku is installed "
+                + "and you grant this app access inside Shizuku, screen "
+                + "taps/swipes/keys use shell-identity injection instead "
+                + "of accessibility gestures, Muse can force-stop the "
+                + "plugin apps, and this app restarts Shizuku after a "
+                + "reboot. Without Shizuku everything works exactly as "
+                + "before — nothing here is required.");
+        root.addView(boostHint);
+
+        boostView = new TextView(this);
+        boostView.setTextIsSelectable(true);
+        root.addView(boostView);
+
+        boostButton = button("Request Shizuku access", v -> {
+            String err = ShizukuBoost.requestPermission(this);
+            toast(err == null
+                    ? "Approve the request inside Shizuku"
+                    : "Shizuku: " + err);
+            refreshSoon();
+        });
+        root.addView(boostButton);
 
         TextView vmLabel = new TextView(this);
         vmLabel.setText("Voicemail");
@@ -1716,6 +1750,18 @@ public class MainActivity extends Activity {
                 syncingScreenCheck = true;
                 screenCheck.setChecked(Store.getBool(this, Store.K_SCREEN_ENABLED, false));
                 syncingScreenCheck = false;
+            }
+        }
+
+        if (boostView != null) {
+            boostView.setText(ShizukuBoost.uiState(this));
+            ShizukuBoost.State bs = ShizukuBoost.state(this);
+            if (boostButton != null) {
+                boostButton.setEnabled(bs.installed && bs.running
+                        && !bs.granted);
+                boostButton.setText(bs.granted
+                        ? "Shizuku access granted"
+                        : "Request Shizuku access");
             }
         }
 

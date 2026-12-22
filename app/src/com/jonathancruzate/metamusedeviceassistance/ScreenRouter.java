@@ -76,7 +76,8 @@ public final class ScreenRouter {
                     String err = ScreenGestures.tap(ctx, x, y);
                     if (err == null) recordInput(ctx, "tap " + x + "," + y);
                     return err == null
-                            ? ok("tapped " + x + "," + y + " (normalized)", t0)
+                            ? ok("tapped " + x + "," + y + " (normalized) lane="
+                                    + ScreenGestures.lastLane, t0)
                             : refuse(err, t0);
                 }
                 case "screen_swipe": {
@@ -89,13 +90,15 @@ public final class ScreenRouter {
                     if (err == null) recordInput(ctx, "swipe");
                     return err == null
                             ? ok("swiped " + x1 + "," + y1 + " -> " + x2 + "," + y2
-                                    + " in " + ms + "ms", t0)
+                                    + " in " + ms + "ms lane="
+                                    + ScreenGestures.lastLane, t0)
                             : refuse(err, t0);
                 }
                 case "screen_key": {
                     String err = ScreenGestures.key(ctx, args[0]);
                     if (err == null) recordInput(ctx, "key " + args[0]);
-                    return err == null ? ok("key " + args[0], t0) : refuse(err, t0);
+                    return err == null ? ok("key " + args[0] + " lane="
+                            + ScreenGestures.lastLane, t0) : refuse(err, t0);
                 }
                 case "screen_text": {
                     if (textArg == null || textArg.isEmpty()) {
@@ -209,7 +212,7 @@ public final class ScreenRouter {
             return refuse("accessibility_not_running", t0);
         }
         // v1.43: a shot is a takeover action too — the pill says
-        // "Stef is reading the screen", and a fresh marker re-draws
+        // "Muse is reading the screen", and a fresh marker re-draws
         // the last action point so THIS frame shows where it landed.
         TakeoverUi.onRead(ctx);
         TakeoverUi.replayLastPoint(ctx);

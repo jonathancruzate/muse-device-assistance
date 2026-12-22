@@ -174,6 +174,8 @@ public final class RelayClient {
             body.put("adb", AdbBridge.snapshot(ctx));
             body.put("tailscale", TailscaleGuard.snapshot(ctx));
             body.put("shell_bridge", ShellBridge.snapshot(ctx));
+            // v1.57.0: Shizuku optional boost tier state.
+            body.put("shizuku", ShizukuBoost.snapshot(ctx));
             // v1.20: Muse Launcher Pack local channel state
             // (paired / counts / last) — never the token.
             if (!nonPhone) body.put("local_channel", LocalChannel.snapshot(ctx));

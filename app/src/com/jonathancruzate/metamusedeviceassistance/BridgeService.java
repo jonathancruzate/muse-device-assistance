@@ -215,6 +215,10 @@ public class BridgeService extends Service {
         try {
             AdbBridge.tick(this);
             TailscaleGuard.tick(this);
+            // v1.57.0: mutual healing — restart Shizuku via the
+            // loopback start script when installed but not running
+            // (bounded inside; no-op when absent or running).
+            ShizukuBoost.tick(this);
             boolean tv = DeviceProfile.isTv(this);
             // v1.26: the Duo profile shares TV's phone-surface gates
             // (no Samsung modes, no house-mode desired, no push

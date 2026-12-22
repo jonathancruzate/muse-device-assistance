@@ -128,6 +128,9 @@ public final class ShellBridge {
                     ? UnlockRouter.execute(ctx)
                     : "adb_cycle".equals(ng.op)
                     ? AdbBridge.executeExplicitCycle(ctx)
+                    : "shizuku_status".equals(ng.op)
+                            || "app_force_stop".equals(ng.op)
+                    ? ShizukuBoost.executeTemplate(ctx, ng.op, ng.arg)
                     : "pill_post".equals(ng.op) || "pill_clear".equals(ng.op)
                     ? TakeoverUi.executePillMessage(ctx, ng.op, ng.args)
                     : NativeCommands.execute(ctx, ng.op, ng.arg);
@@ -261,6 +264,10 @@ public final class ShellBridge {
             o.put("screen", ScreenRouter.snapshot(ctx));
             // v1.38: camera snapshot module state (no image data).
             o.put("camera", CameraRouter.snapshot(ctx));
+            // v1.57.0: Shizuku optional boost state (also top-level
+            // in the report; nested here so the HA sanitizer path
+            // carries it too).
+            o.put("shizuku", ShizukuBoost.snapshot(ctx));
             // v1.30: voicemail module state (no message content).
             o.put("voicemail", VoicemailModule.snapshot(ctx));
             if (Store.getLong(ctx, Store.K_TORCH_AT, 0) > 0) {

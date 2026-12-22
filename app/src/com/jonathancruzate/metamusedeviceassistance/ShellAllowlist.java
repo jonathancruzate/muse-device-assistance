@@ -394,6 +394,16 @@ public final class ShellAllowlist {
             "place_stop",          // args: none -> plugin stops recording
             "app_status",          // args: none -> plugin both halves
             "merged_status",       // args: none -> alias of app_status
+            // ---- v1.57.0 Shizuku optional boost tier ----
+            // shizuku_status always answers (installed/running/
+            // granted/boost_on). app_force_stop is the first
+            // genuinely boosted verb: tier 2 only, allowlisted
+            // plugin packages only, typed shizuku_unavailable
+            // refusal when the boost is off. Executed by
+            // ShizukuBoost over narrow UserService verbs; never
+            // shell text, no generic passthrough exists.
+            "shizuku_status",      // args: none -> boost state
+            "app_force_stop",      // args: <allowlisted plugin pkg>
     };
 
     public static boolean isNativeTemplate(String template) {
@@ -732,6 +742,19 @@ public final class ShellAllowlist {
             case "adb_cycle":
                 if (!args.isEmpty()) return nRefuse("takes no args");
                 return nAllow("adb_cycle");
+            // ---- v1.57.0 Shizuku boost templates ----
+            case "shizuku_status":
+                if (!args.isEmpty()) return nRefuse("takes no args");
+                return nAllow("shizuku_status");
+            case "app_force_stop":
+                if (args.size() != 1 || !ok(PKG, args.get(0))) {
+                    return nRefuse("needs <allowlisted plugin pkg>");
+                }
+                if (!ShizukuBoost.forceStopAllowed(args.get(0))) {
+                    return nRefuse("package_not_allowlisted");
+                }
+                return new NativeGate(true, "app_force_stop", null,
+                        args.get(0));
             default:
                 return nRefuse("unknown native template");
         }
