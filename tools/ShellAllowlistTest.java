@@ -968,7 +968,7 @@ public class ShellAllowlistTest {
     expect("Home".equals(Reconciler.resolveObservedMode("Home", "")),
             "act resolve: field 1 authority");
 
-    // ---- v1.43: loopback ADB lane (network-independent) + takeover pill text ----
+    // ---- v1.43: loopback ADB lane (network-independent) ----
     // Endpoint parsing: only the port is consumed (the dial is
     // 127.0.0.1); a stored endpoint must yield its port or refuse.
     expect(com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.endpointPort("192.168.1.153:40983") == 40983,
@@ -1020,66 +1020,39 @@ public class ShellAllowlistTest {
             com.jonathancruzate.metamusedeviceassistance.LoopbackAdb.connectOrder(false, "", ""),
             new String[]{"127.0.0.1"}),
             "v1.43 connectOrder empty everything: loopback only");
-    // Takeover pill wording (pure): plain words, app label only on
-    // the hands-on kinds, never on read/viewing.
+    // ---- v1.58.0: takeover overlay label wording (pure) ----
+    // Plain words, app label only on the hands-on kinds, never on
+    // read/viewing; default fallback is "Muse is controlling".
     expect("Muse is tapping".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("tap", null, "")),
-            "v1.55 pill tap");
+            "v1.58 overlay actionText tap");
     expect("Muse is tapping in Kindle".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("tap", null, "Kindle")),
-            "v1.55 pill tap with app");
+            "v1.58 overlay actionText tap with app");
+    expect("Muse is tapping in Kindle".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("find_tap", null, "Kindle")),
+            "v1.58 overlay actionText find_tap with app");
     expect("Muse is swiping in Kindle".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("swipe", null, "Kindle")),
-            "v1.55 pill swipe with app");
+            "v1.58 overlay actionText swipe with app");
     expect("Muse is typing".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("text", null, "")),
-            "v1.55 pill text");
+            "v1.58 overlay actionText text");
+    expect("Muse is typing in Slack".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("text", null, "Slack")),
+            "v1.58 overlay actionText text with app");
     expect("Muse is reading the screen".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("read", null, "Kindle")),
-            "v1.55 pill read ignores app label");
+            "v1.58 overlay actionText read ignores app label");
     expect("Muse is viewing this screen".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("viewing", null, "")),
-            "v1.55 pill viewing");
+            "v1.58 overlay actionText viewing");
+    expect("Muse is controlling".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("begin", null, "")),
+            "v1.58 overlay actionText begin");
     expect("Muse went back".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "back", "")),
-            "v1.55 pill key back");
+            "v1.58 overlay actionText key back");
     expect("Muse opened notifications".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "notifications", "")),
-            "v1.55 pill key notifications");
-    expect("Muse is driving this phone".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "bogus", "")),
-            "v1.55 pill key unknown falls back");
-    expect("Muse is driving this phone".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText(null, null, null)),
-            "v1.55 pill null kind falls back");
-    // v1.55.0: the pill says just "Muse" (tooling name), never
-    // "Stef": title, message title, channel name, chip text.
-    expect("Muse".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.MSG_TITLE),
-            "v1.55 pill message title is Muse");
-    expect("Muse is driving this phone".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.TAKEOVER_TITLE),
-            "v1.55 pill takeover title is Muse");
-    expect("Muse is driving".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.CHANNEL_NAME),
-            "v1.55 pill channel name is Muse");
-    expect("Muse".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.SHORT_CRITICAL_TEXT),
-            "v1.55 pill short critical text is Muse");
-    expect(!com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("tap", null, "Kindle").contains("Stef")
-            && !com.jonathancruzate.metamusedeviceassistance.TakeoverUi.MSG_TITLE.contains("Stef")
-            && !com.jonathancruzate.metamusedeviceassistance.TakeoverUi.CHANNEL_NAME.contains("Stef"),
-            "v1.55 pill wording never says Stef");
-    // v1.55.0 channel migration choice: absent or >= DEFAULT wins,
-    // degraded (user-locked LOW) candidates are skipped.
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.channelChoice(new int[]{-1, -1, -1, -1}) == 0,
-            "v1.55 channel: fresh install picks takeover_v2");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.channelChoice(new int[]{2, -1, -1, -1}) == 1,
-            "v1.55 channel: LOW-locked v2 skipped for fresh v3");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.channelChoice(new int[]{3, -1, -1, -1}) == 0,
-            "v1.55 channel: healthy DEFAULT v2 kept");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.channelChoice(new int[]{0, 2, 1, 2}) == 1,
-            "v1.55 channel: all degraded picks least-degraded");
-    expect("low".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.importanceLabel(2))
-            && "default".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.importanceLabel(3)),
-            "v1.55 channel importance labels");
-    // v1.55.0 repost dedupe + idle window.
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRepost("", 0, "Muse is reading the screen", 1000),
-            "v1.55 repost: first post always");
-    expect(!com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRepost("Muse is reading the screen", 1000, "Muse is reading the screen", 5000),
-            "v1.55 repost: identical inside window deduped");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRepost("Muse is reading the screen", 1000, "Muse is tapping", 5000),
-            "v1.55 repost: changed line always posts");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRepost("Muse is reading the screen", 1000, "Muse is reading the screen", 11000),
-            "v1.55 repost: identical after window posts");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.IDLE_TIMEOUT_MS >= 120_000,
-            "v1.55 idle timeout covers agent thinking gaps");
+            "v1.58 overlay actionText key notifications");
+    expect("Muse is controlling".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("key", "bogus", "")),
+            "v1.58 overlay actionText key unknown falls back");
+    expect("Muse is controlling".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText(null, null, null)),
+            "v1.58 overlay actionText null kind falls back");
+    expect(!com.jonathancruzate.metamusedeviceassistance.TakeoverUi.actionText("tap", null, "Kindle").contains("Stef"),
+            "v1.58 overlay actionText never says Stef");
+    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.IDLE_TIMEOUT_MS == 180_000L,
+            "v1.58 session idle timeout stays 180s");
 
     // ---- v1.43: PiP return case classification (aura home-kick fix) ----
     // The RAW foreground decides: aura in front is the aura case
@@ -1109,39 +1082,29 @@ public class ShellAllowlistTest {
             com.jonathancruzate.metamusedeviceassistance.VoiceState.RETURN_HOME)),
             "v1.43 return case name home");
 
-    // ---- v1.43.1: Live Updates promotion logic (pure) ----
-    // The request gate: only where the permission exists (API 36+)
-    // and only while ungranted.
-    expect(!com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRequestPromotedPermission(35, false),
-            "v1.43.1 promo request: sdk 35 never asks");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRequestPromotedPermission(36, false),
-            "v1.43.1 promo request: sdk 36 ungranted asks");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRequestPromotedPermission(37, false),
-            "v1.43.1 promo request: sdk 37 ungranted asks");
-    expect(!com.jonathancruzate.metamusedeviceassistance.TakeoverUi.shouldRequestPromotedPermission(37, true),
-            "v1.43.1 promo request: granted never asks");
-    // The verdict matrix: support, grant, our styling, platform.
-    expect("unsupported_sdk".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(35, false, null, false, false)),
-            "v1.43.1 promo state: old sdk");
-    expect("no_permission".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, false, Boolean.FALSE, true, true)),
-            "v1.43.1 promo state: no permission (the v1.43.0 night)");
-    expect("style_failed".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, true, Boolean.TRUE, false, true)),
-            "v1.43.1 promo state: style step failed");
-    expect("style_failed".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, true, Boolean.TRUE, true, false)),
-            "v1.43.1 promo state: request step failed");
-    expect("unknown".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, true, null, true, true)),
-            "v1.43.1 promo state: can-post unreadable");
-    expect("platform_refused".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, true, Boolean.FALSE, true, true)),
-            "v1.43.1 promo state: platform refused");
-    expect("promoted".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.promotionState(37, true, Boolean.TRUE, true, true)),
-            "v1.43.1 promo state: promoted");
-    // promoted_perm_grant: the shell lane may grant ONLY this app's
-    // own Live Updates permission — argv is fully hardcoded.
-    ShellAllowlist.Gate pg = ShellAllowlist.check("promoted_perm_grant", List.of());
-    expect(pg.allowed && "pm grant com.jonathancruzate.metamusedeviceassistance android.permission.POST_PROMOTED_NOTIFICATIONS".equals(ShellAllowlist.describe(pg)),
-            "v1.43.1 promoted_perm_grant argv");
-    expect(!ShellAllowlist.check("promoted_perm_grant", List.of("com.evil")).allowed,
-            "v1.43.1 promoted_perm_grant arg refused");
+    // ---- v1.58.0: retired pill/promotion templates refused as unknown ----
+    expect(!ShellAllowlist.isNativeTemplate("pill_post"),
+            "v1.58 removed: pill_post not native");
+    expect(!ShellAllowlist.isNativeTemplate("pill_clear"),
+            "v1.58 removed: pill_clear not native");
+    ShellAllowlist.NativeGate rmPillPostN = ShellAllowlist.checkNative("pill_post", List.of("hi"));
+    expect(!rmPillPostN.allowed && "unknown native template".equals(rmPillPostN.refusal),
+            "v1.58 removed: pill_post refused as unknown native template");
+    ShellAllowlist.Gate rmPillPostS = ShellAllowlist.check("pill_post", List.of("hi"));
+    expect(!rmPillPostS.allowed && "unknown template".equals(rmPillPostS.refusal),
+            "v1.58 removed: pill_post refused as unknown shell template");
+    ShellAllowlist.NativeGate rmPillClearN = ShellAllowlist.checkNative("pill_clear", List.of());
+    expect(!rmPillClearN.allowed && "unknown native template".equals(rmPillClearN.refusal),
+            "v1.58 removed: pill_clear refused as unknown native template");
+    ShellAllowlist.Gate rmPillClearS = ShellAllowlist.check("pill_clear", List.of());
+    expect(!rmPillClearS.allowed && "unknown template".equals(rmPillClearS.refusal),
+            "v1.58 removed: pill_clear refused as unknown shell template");
+    ShellAllowlist.Gate rmPromoS = ShellAllowlist.check("promoted_perm_grant", List.of());
+    expect(!rmPromoS.allowed && "unknown template".equals(rmPromoS.refusal),
+            "v1.58 removed: promoted_perm_grant refused as unknown shell template");
+    ShellAllowlist.NativeGate rmPromoN = ShellAllowlist.checkNative("promoted_perm_grant", List.of());
+    expect(!rmPromoN.allowed && "unknown native template".equals(rmPromoN.refusal),
+            "v1.58 removed: promoted_perm_grant refused as unknown native template");
 
     // ---- v1.43.2: desired-mode display names (pure) ----
     // The status line renders BOTH fields display-cased: observed via
@@ -1166,114 +1129,113 @@ public class ShellAllowlistTest {
             + " · in_sync"),
             "v1.43.2 status line: both fields display-cased");
 
-    // ---- v1.44.0: Now Bar gate label (pure) ----
-    // Settings.Secure enable_notification_nowbar_test: 1 is the
-    // Developer-options "Live notifications for all apps" ON, 0 is
-    // explicitly off, -1 is the unset sentinel (key never written —
-    // the Fold8's state until 2026-12-04). Read-and-report only.
-    expect("on".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.nowBarGateLabel(1)),
-            "v1.44.0 nowbar gate: 1 -> on");
-    expect("off".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.nowBarGateLabel(0)),
-            "v1.44.0 nowbar gate: 0 -> off");
-    expect("unset".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.nowBarGateLabel(-1)),
-            "v1.44.0 nowbar gate: -1 -> unset");
-    expect("unknown(7)".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.nowBarGateLabel(7)),
-            "v1.44.0 nowbar gate: other values labelled raw");
-    expect("enable_notification_nowbar_test".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.NOWBAR_GATE_KEY),
-            "v1.44.0 nowbar gate: key literal");
+    // ---- v1.58.0: AgentOverlay pure math (glide, arc/shimmer, label dodge, palette) ----
+    // Glide duration: snap under 12dp, 50 + 0.16*dp clamped to 65..175ms, 200ms hard cap.
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.glideDurationMs(0f) == 0L,
+            "v1.58 glide: 0dp snaps");
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.glideDurationMs(11.9f) == 0L,
+            "v1.58 glide: <12dp snaps");
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.glideDurationMs(12f) == 65L,
+            "v1.58 glide: 12dp clamps up to 65ms min");
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.glideDurationMs(100f) == 66L,
+            "v1.58 glide: 100dp -> 66ms");
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.glideDurationMs(500f) == 130L,
+            "v1.58 glide: 500dp -> 130ms");
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.glideDurationMs(800f) == 175L,
+            "v1.58 glide: 800dp clamps down to 175ms max");
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.glideDurationMs(5000f) == 175L,
+            "v1.58 glide: huge distance stays at 175ms max");
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.GLIDE_CAP_MS == 200L,
+            "v1.58 glide: hard cap is 200ms");
 
-    // ---- v1.45.0: pill message pure logic + gates ----
-    // TTL clamp: hard floor 1, hard ceiling 240.
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(0) == 1,
-            "v1.45 ttl clamp: 0 -> 1");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(-5) == 1,
-            "v1.45 ttl clamp: negative -> 1");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(1) == 1,
-            "v1.45 ttl clamp: 1 stays");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(30) == 30,
-            "v1.45 ttl clamp: 30 stays");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(240) == 240,
-            "v1.45 ttl clamp: 240 stays");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(241) == 240,
-            "v1.45 ttl clamp: 241 -> 240");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampTtlMinutes(100000) == 240,
-            "v1.45 ttl clamp: huge -> 240");
-    // TTL parse: absent/unreadable is the 30-minute default; a
-    // readable value runs through the clamp.
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes(null) == 30,
-            "v1.45 ttl parse: null -> default 30");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("") == 30,
-            "v1.45 ttl parse: empty -> default 30");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("45") == 45,
-            "v1.45 ttl parse: 45 stays");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("1") == 1,
-            "v1.45 ttl parse: 1 stays");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("0") == 1,
-            "v1.45 ttl parse: 0 clamps to 1");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("999") == 240,
-            "v1.45 ttl parse: 999 clamps to 240");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.parseTtlMinutes("abc") == 30,
-            "v1.45 ttl parse: unreadable -> default 30");
-    // Text clamp: 120-char budget, ellipsis inside it.
-    expect("".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText(null)),
-            "v1.45 text clamp: null -> empty");
-    expect("hi".equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText("hi")),
-            "v1.45 text clamp: short unchanged");
-    expect("a".repeat(120).equals(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText("a".repeat(120))),
-            "v1.45 text clamp: exactly 120 unchanged");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText("a".repeat(121)).length() == 120
-            && com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText("a".repeat(121)).endsWith("..."),
-            "v1.45 text clamp: 121 -> 120 with ellipsis");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.clampPillText("a".repeat(200)).length() == 120,
-            "v1.45 text clamp: 200 -> 120");
-    // Id separation: the message pill can never clobber (or be
-    // clobbered by) the takeover pill.
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.NOTIF_ID == 7413,
-            "v1.45 ids: takeover pill id 7413");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.MSG_NOTIF_ID == 7414,
-            "v1.45 ids: message pill id 7414");
-    expect(com.jonathancruzate.metamusedeviceassistance.TakeoverUi.MSG_NOTIF_ID
-            != com.jonathancruzate.metamusedeviceassistance.TakeoverUi.NOTIF_ID,
-            "v1.45 ids: message and takeover ids differ");
-    // The gates: pill_post is a native template with a dedicated
-    // free-text validator; the validated pair rides args.
-    expect(ShellAllowlist.isNativeTemplate("pill_post"),
-            "v1.45 gate: pill_post is native");
-    expect(ShellAllowlist.isNativeTemplate("pill_clear"),
-            "v1.45 gate: pill_clear is native");
-    ShellAllowlist.NativeGate pillPost = ShellAllowlist.checkNative("pill_post", List.of("Dinner at 7"));
-    expect(pillPost.allowed && "pill_post".equals(pillPost.op),
-            "v1.45 gate: pill_post text-only allowed");
-    expect("Dinner at 7".equals(pillPost.arg),
-            "v1.45 gate: pill_post text rides arg");
-    expect(pillPost.args != null && pillPost.args.length == 2 && "".equals(pillPost.args[1]),
-            "v1.45 gate: pill_post no ttl slot -> empty ttl");
-    ShellAllowlist.NativeGate pillPostTtl = ShellAllowlist.checkNative("pill_post", Arrays.asList("Dinner at 7", "45"));
-    expect(pillPostTtl.allowed && pillPostTtl.args != null && "45".equals(pillPostTtl.args[1]),
-            "v1.45 gate: pill_post ttl slot rides args");
-    expect(!ShellAllowlist.checkNative("pill_post", List.of()).allowed,
-            "v1.45 gate: pill_post no args refused");
-    expect(!ShellAllowlist.checkNative("pill_post", Arrays.asList("a", "b", "c")).allowed,
-            "v1.45 gate: pill_post 3 args refused");
-    expect(!ShellAllowlist.checkNative("pill_post", Arrays.asList("a", "abc")).allowed,
-            "v1.45 gate: pill_post non-numeric ttl refused");
-    expect(!ShellAllowlist.checkNative("pill_post", Arrays.asList("a", "-5")).allowed,
-            "v1.45 gate: pill_post negative ttl refused");
-    expect(!ShellAllowlist.checkNative("pill_post", Arrays.asList("a", "")).allowed,
-            "v1.45 gate: pill_post empty ttl refused");
-    expect(!ShellAllowlist.checkNative("pill_post", List.of("")).allowed,
-            "v1.45 gate: pill_post empty text refused");
-    expect(!ShellAllowlist.checkNative("pill_post", List.of("say \"hi\"")).allowed,
-            "v1.45 gate: pill_post quote in text refused");
-    expect(!ShellAllowlist.checkNative("pill_post", List.of("tab\there")).allowed,
-            "v1.45 gate: pill_post control char refused");
-    expect(!ShellAllowlist.checkNative("pill_post", List.of("a".repeat(257))).allowed,
-            "v1.45 gate: pill_post over-cap text refused");
-    ShellAllowlist.NativeGate pillClear = ShellAllowlist.checkNative("pill_clear", List.of());
-    expect(pillClear.allowed && "pill_clear".equals(pillClear.op),
-            "v1.45 gate: pill_clear allowed");
-    expect(!ShellAllowlist.checkNative("pill_clear", List.of("x")).allowed,
-            "v1.45 gate: pill_clear arg refused");
+    // Perimeter and arc-length highlight window math.
+    float[] uEdge = new float[4];
+    float[] uArc = new float[4];
+    float uPerim = com.jonathancruzate.metamusedeviceassistance.AgentOverlay.computeOutlineArc(
+            1000f, 2000f, new float[]{100f, 100f, 100f, 100f}, uEdge, uArc);
+    float expectedUPerim = (float) (2.0 * 800.0 + 2.0 * 1800.0 + 2.0 * Math.PI * 100.0);
+    expect(Math.abs(uPerim - expectedUPerim) < 0.25f,
+            "v1.58 outline: uniform radii perimeter matches exact arc length");
+    expect(uEdge[0] == 0f && Math.abs(uArc[0] - 800f) < 0.1f
+            && Math.abs(uEdge[1] - (800f + (float) (Math.PI * 50.0))) < 0.1f
+            && uEdge[0] < uArc[0] && uArc[0] < uEdge[1] && uEdge[1] < uArc[1]
+            && uArc[1] < uEdge[2] && uEdge[2] < uArc[2]
+            && uArc[2] < uEdge[3] && uEdge[3] < uArc[3] && uArc[3] < uPerim,
+            "v1.58 outline: edgeStart and arcStart strictly monotonic by straight runs and arcs");
+    float asymPerim = com.jonathancruzate.metamusedeviceassistance.AgentOverlay.computeOutlineArc(
+            1000f, 2000f, new float[]{40f, 80f, 120f, 60f}, null, null);
+    float expectedAsym = (float) ((1000 - 40 - 80) + (2000 - 80 - 120)
+            + (1000 - 120 - 60) + (2000 - 60 - 40) + (Math.PI / 2.0) * (40 + 80 + 120 + 60));
+    expect(Math.abs(asymPerim - expectedAsym) < 0.25f,
+            "v1.58 outline: asymmetric corner radii perimeter matches sum of runs and arcs");
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.highlightAt(0f) == 0f
+            && com.jonathancruzate.metamusedeviceassistance.AgentOverlay.highlightAt(1f) == 0f
+            && com.jonathancruzate.metamusedeviceassistance.AgentOverlay.highlightAt(-0.1f) == 0f
+            && com.jonathancruzate.metamusedeviceassistance.AgentOverlay.highlightAt(1.5f) == 0f,
+            "v1.58 shimmer: highlightAt is zero at and outside [0, 1]");
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.highlightAt(0.30f) > 0.99f,
+            "v1.58 shimmer: plateau inside [HEAD_SOFT, TAIL_FROM] reaches peak");
+    float hlHead = com.jonathancruzate.metamusedeviceassistance.AgentOverlay.highlightAt(0.10f);
+    float hlTail = com.jonathancruzate.metamusedeviceassistance.AgentOverlay.highlightAt(0.70f);
+    expect(hlHead > 0.1f && hlHead < 0.9f && hlTail > 0.1f && hlTail < 0.9f,
+            "v1.58 shimmer: soft head and tail taper smoothly");
+    float span = uPerim * com.jonathancruzate.metamusedeviceassistance.AgentOverlay.SHIMMER_SPAN;
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.highlightWindow(
+            1000f, 1000f - span * 0.30f, uPerim, span) > 0.99f,
+            "v1.58 shimmer: point 30% behind head hits plateau");
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.highlightWindow(
+            1000f, 1050f, uPerim, span) == 0f,
+            "v1.58 shimmer: point ahead of head is dark");
+    // Wrap-around seam check: head near 0, s near perimeter.
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.highlightWindow(
+            50f, uPerim - (span * 0.30f - 50f), uPerim, span) > 0.99f,
+            "v1.58 shimmer: highlight wraps seamlessly across 0/perimeter");
+
+    // Label dodge decision: bottom (clear) vs lift vs flip-to-top vs stay.
+    // Simulated 1080x2400 view, density=2 (clear=56px, maxLift=280px).
+    // Bottom badge: [300, 2240, 780, 2304], top badge: [300, 100, 780, 164].
+    com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LabelDodge dodgeFar =
+            com.jonathancruzate.metamusedeviceassistance.AgentOverlay.decideLabelDodge(
+                    300f, 2240f, 780f, 2304f, 300f, 100f, 780f, 164f,
+                    540f, 1200f, 540f, 1200f, 56f, 280f,
+                    com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LABEL_BOTTOM, 0f);
+    expect(dodgeFar.mode == com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LABEL_BOTTOM
+            && dodgeFar.lift == 0f,
+            "v1.58 dodge: far input keeps label at bottom");
+    com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LabelDodge dodgeLift =
+            com.jonathancruzate.metamusedeviceassistance.AgentOverlay.decideLabelDodge(
+                    300f, 2240f, 780f, 2304f, 300f, 100f, 780f, 164f,
+                    540f, 2270f, 540f, 2270f, 56f, 280f,
+                    com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LABEL_BOTTOM, 0f);
+    expect(dodgeLift.mode == com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LABEL_LIFTED
+            && dodgeLift.lift > 0f && dodgeLift.lift <= 280f,
+            "v1.58 dodge: tap near bottom label lifts label above input");
+    com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LabelDodge dodgeFlip =
+            com.jonathancruzate.metamusedeviceassistance.AgentOverlay.decideLabelDodge(
+                    300f, 2240f, 780f, 2304f, 300f, 100f, 780f, 164f,
+                    540f, 2270f, 540f, 1600f, 56f, 280f,
+                    com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LABEL_BOTTOM, 0f);
+    expect(dodgeFlip.mode == com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LABEL_TOP
+            && dodgeFlip.lift == 0f,
+            "v1.58 dodge: tall swipe exceeding maxLift flips label under top inset");
+    com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LabelDodge dodgeStay =
+            com.jonathancruzate.metamusedeviceassistance.AgentOverlay.decideLabelDodge(
+                    300f, 2240f, 780f, 2304f, 300f, 100f, 780f, 164f,
+                    540f, 2270f, 540f, 120f, 56f, 280f,
+                    com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LABEL_LIFTED, 90f);
+    expect(dodgeStay.mode == com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LABEL_LIFTED
+            && dodgeStay.lift == 90f,
+            "v1.58 dodge: input crossing both bottom and top keeps current label position");
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.GLIDE_HANDOFF_MS == 60L,
+            "v1.58 glide: handoff budget is 60ms");
+
+    // Muse blue accent family pin (no DroidPod blues, no pink).
+    expect(com.jonathancruzate.metamusedeviceassistance.AgentOverlay.GLOW_CORE == 0xFF0082FB
+            && com.jonathancruzate.metamusedeviceassistance.AgentOverlay.CURSOR_FILL == 0xFF0082FB
+            && com.jonathancruzate.metamusedeviceassistance.AgentOverlay.LABEL_DOT == 0xFF0082FB
+            && com.jonathancruzate.metamusedeviceassistance.AgentOverlay.GLOW_BASE == 0xFF0040DC
+            && com.jonathancruzate.metamusedeviceassistance.AgentOverlay.GLOW_HI == 0xFF0064E0,
+            "v1.58 palette: Muse blue family constants pinned");
 
     // ---- v1.46.0 -> v1.49.0: single-routine running states ----
     // The v1.46 DumpParser cases were removed with DumpParser

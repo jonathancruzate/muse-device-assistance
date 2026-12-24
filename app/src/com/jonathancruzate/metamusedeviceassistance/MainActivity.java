@@ -84,23 +84,9 @@ public class MainActivity extends Activity {
         // v1.30.1: first launch after install or upgrade reconciles
         // the voicemail component gate before anything else.
         VoicemailModule.reconcileComponents(this);
-
-        // v1.43.1: POST_PROMOTED_NOTIFICATIONS is a runtime
-        // permission on Android 16+ and nothing in v1.43.0 ever
-        // requested it, so the takeover pill could never promote to
-        // a Live Update (status-bar chip / Now Bar) — it posted as a
-        // plain ongoing notification and the platform silently
-        // ignored setRequestPromotedOngoing. Ask on open (the pill's
-        // own tap lands here too); the state is printed on the
-        // status screen below either way, and the shell lane can
-        // grant it via the promoted_perm_grant template.
-        if (TakeoverUi.shouldRequestPromotedPermission(
-                android.os.Build.VERSION.SDK_INT,
-                checkSelfPermission(TakeoverUi.PROMOTED_PERMISSION)
-                        == android.content.pm.PackageManager.PERMISSION_GRANTED)) {
-            requestPermissions(new String[]{TakeoverUi.PROMOTED_PERMISSION}, 77);
-            BridgeLog.log(this, "SCREEN", "requested POST_PROMOTED_NOTIFICATIONS (v1.43.1)");
-        }
+        // v1.58.0: cancel any stale legacy takeover/message notifications
+        // and delete takeover* channels left by pre-v1.58 builds.
+        TakeoverUi.cleanupLegacyPillsOnce(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1640,8 +1626,8 @@ public class MainActivity extends Activity {
             sb.append("Battery unrestricted: ")
               .append(pm.isIgnoringBatteryOptimizations(getPackageName())).append('\n');
         }
-        sb.append("Live Updates (promoted notifications): ")
-          .append(TakeoverUi.promotionSummary(this)).append('\n');
+        sb.append("Takeover overlay: ")
+          .append(TakeoverUi.overlaySummary(this)).append('\n');
         stateView.setText(sb.toString());
 
         if (adbView != null) {

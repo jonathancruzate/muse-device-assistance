@@ -7,7 +7,7 @@ import android.util.DisplayMetrics;
 import java.io.ByteArrayOutputStream;
 
 /**
- * ScreenGestures — the v1.25 screen-sharing module's hands and
+ * ScreenGestures - the v1.25 screen-sharing module's hands and
  * snapshot eyes, as one static facade over VoiceAccessibilityService
  * (the app's already-granted accessibility service; design:
  * docs/v1.25-screen-sharing-design-2026-11-13.md).
@@ -21,12 +21,14 @@ import java.io.ByteArrayOutputStream;
  * throws: callers (ScreenRouter on the bridge thread, the capture
  * service's input pump) turn the reason into a command result /
  * BridgeLog line. The accessibility service does nothing at all
- * unless one of these is called — no new always-on behavior.
+ * unless one of these is called - no new always-on behavior.
  *
- * v1.43: every SUCCESSFUL input also notifies TakeoverUi, which
- * draws the touch indicator + updates the live pill. The hooks sit
- * here, in the single facade both input lanes share, so a gesture
- * is visualized exactly when (and only when) it dispatches.
+ * v1.58.0: takeover overlay hooks run BEFORE and DURING dispatch on
+ * both lanes (Shizuku boost first when active, accessibility fallback):
+ * the cursor glides to the target (bounded wait), presses/drags in
+ * sync with contact, and fails soft if any visual step or input fails.
+ * Snapshots suppress the overlay around capture so Muse sees the app
+ * cleanly without border, label, or cursor.
  */
 public final class ScreenGestures {
     private ScreenGestures() {}
@@ -76,21 +78,32 @@ public final class ScreenGestures {
         int[] d = displaySize(ctx);
         if (d == null) return "no_display_metrics";
         int px = toPx(nx, d[0]), py = toPx(ny, d[1]);
-        // v1.57.0 tier 2 first: shell-identity injection when the
-        // Shizuku boost is on; any failure falls back to tier 0.
-        if (ShizukuBoost.boostOn(ctx)
-                && ShizukuBoost.tapPx(ctx, px, py) == null) {
-            lastLane = "shizuku";
-            TakeoverUi.tapFx(ctx, px, py);
-            return null;
-        }
+        boolean boost = ShizukuBoost.boostOn(ctx);
         VoiceAccessibilityService s = service();
-        if (s == null) return "accessibility_not_running";
-        lastLane = "accessibility";
-        String err = s.screenTapPx(px, py);
-        // v1.43: a dispatched tap is VISIBLE (takeover indicator).
-        if (err == null) TakeoverUi.tapFx(ctx, px, py);
-        return err;
+        if (!boost && s == null) return "accessibility_not_running";
+
+        boolean fresh = TakeoverUi.beginInputAndGlide(ctx, "tap", px, py);
+        boolean ok = false;
+        try {
+            // v1.57.0 tier 2 first: shell-identity injection when the
+            // Shizuku boost is on; any failure falls back to tier 0.
+            if (boost) {
+                TakeoverUi.onTapDown(px, py, 60L);
+                if (ShizukuBoost.tapPx(ctx, px, py) == null) {
+                    lastLane = "shizuku";
+                    ok = true;
+                    return null;
+                }
+                if (s == null) return "accessibility_not_running";
+            }
+            lastLane = "accessibility";
+            TakeoverUi.onTapDown(px, py, 60L);
+            String err = s.screenTapPx(px, py);
+            if (err == null) ok = true;
+            return err;
+        } finally {
+            TakeoverUi.finishInput(ctx, ok, fresh);
+        }
     }
 
     /** One stroke between normalized coords. Returns null on success. */
@@ -99,60 +112,105 @@ public final class ScreenGestures {
         if (d == null) return "no_display_metrics";
         int x1 = toPx(nx1, d[0]), y1 = toPx(ny1, d[1]);
         int x2 = toPx(nx2, d[0]), y2 = toPx(ny2, d[1]);
-        if (ShizukuBoost.boostOn(ctx)
-                && ShizukuBoost.swipePx(ctx, x1, y1, x2, y2, ms) == null) {
-            lastLane = "shizuku";
-            TakeoverUi.swipeFx(ctx, x1, y1, x2, y2, ms);
-            return null;
-        }
+        boolean boost = ShizukuBoost.boostOn(ctx);
         VoiceAccessibilityService s = service();
-        if (s == null) return "accessibility_not_running";
-        lastLane = "accessibility";
-        String err = s.screenSwipePx(x1, y1, x2, y2, ms);
-        // v1.43: a dispatched swipe draws its trail (takeover UI).
-        if (err == null) TakeoverUi.swipeFx(ctx, x1, y1, x2, y2, ms);
-        return err;
+        if (!boost && s == null) return "accessibility_not_running";
+
+        boolean fresh = TakeoverUi.beginSwipeAndGlide(ctx, x1, y1, x2, y2);
+        boolean ok = false;
+        try {
+            if (boost) {
+                TakeoverUi.onSwipeStart(x1, y1, x2, y2, ms);
+                if (ShizukuBoost.swipePx(ctx, x1, y1, x2, y2, ms) == null) {
+                    lastLane = "shizuku";
+                    ok = true;
+                    return null;
+                }
+                if (s == null) return "accessibility_not_running";
+            }
+            lastLane = "accessibility";
+            TakeoverUi.onSwipeStart(x1, y1, x2, y2, ms);
+            String err = s.screenSwipePx(x1, y1, x2, y2, ms);
+            if (err == null) ok = true;
+            return err;
+        } finally {
+            TakeoverUi.finishInput(ctx, ok, fresh);
+        }
     }
 
     /** A global action by wire name (gate-validated vocabulary).
-     *  Returns null on success. */
+     *  Returns null on success. Border + label only, no fake cursor point. */
     public static String key(Context ctx, String name) {
-        if (ShizukuBoost.boostOn(ctx)
-                && ShizukuBoost.key(ctx, name) == null) {
-            lastLane = "shizuku";
-            TakeoverUi.keyFx(ctx, name);
-            return null;
-        }
+        boolean boost = ShizukuBoost.boostOn(ctx);
         VoiceAccessibilityService s = service();
-        if (s == null) return "accessibility_not_running";
-        lastLane = "accessibility";
-        boolean ok = s.screenGlobal(name);
-        // v1.43: no point to draw for a global key; the pill speaks.
-        if (ok) TakeoverUi.keyFx(ctx, name);
-        return ok ? null : "global_action_refused";
+        if (!boost && s == null) return "accessibility_not_running";
+
+        boolean fresh = TakeoverUi.beginKeyAction(ctx, name);
+        boolean ok = false;
+        try {
+            if (boost) {
+                if (ShizukuBoost.key(ctx, name) == null) {
+                    lastLane = "shizuku";
+                    ok = true;
+                    return null;
+                }
+                if (s == null) return "accessibility_not_running";
+            }
+            lastLane = "accessibility";
+            boolean done = s.screenGlobal(name);
+            if (done) ok = true;
+            return done ? null : "global_action_refused";
+        } finally {
+            TakeoverUi.finishInput(ctx, ok, fresh);
+        }
     }
 
-    /** Type text into the focused editable node. Returns null on
-     *  success. */
+    /** Type text into the focused editable node. Glides cursor into
+     *  the field bounds (stays put if already inside). Returns null on success. */
     public static String typeText(Context ctx, String text) {
         VoiceAccessibilityService s = service();
         if (s == null) return "accessibility_not_running";
-        String err = s.screenTypeText(text);
-        // v1.43: typing shows on the pill (never the text itself).
-        if (err == null) TakeoverUi.textFx(ctx);
-        return err;
+        final boolean[] started = {false};
+        final boolean[] fresh = {false};
+        String err = null;
+        try {
+            err = s.screenTypeTextWithPreAction(text, bounds -> {
+                started[0] = true;
+                fresh[0] = TakeoverUi.beginTextAndGlide(ctx, bounds);
+            });
+            return err;
+        } finally {
+            if (started[0]) {
+                TakeoverUi.finishInput(ctx, err == null, fresh[0]);
+            }
+        }
     }
 
     /** Tap the node whose text or content-description exactly matches
-     *  the label (case-insensitive), walking up to its clickable
-     *  parent. Returns null on success. */
+     *  the label (case-insensitive), walking up to its clickable parent.
+     *  Resolves the hit center before clicking, glides, and presses. */
     public static String findTap(Context ctx, String label) {
         VoiceAccessibilityService s = service();
         if (s == null) return "accessibility_not_running";
-        boolean ok = s.screenFindTap(label);
-        // v1.43: ripple at the node the service actually hit.
-        if (ok) TakeoverUi.findTapFx(ctx, s.lastFindTapPointPx);
-        return ok ? null : "label_not_found";
+        final boolean[] started = {false};
+        final boolean[] fresh = {false};
+        boolean ok = false;
+        try {
+            ok = s.screenFindTapWithPreClick(label, pt -> {
+                started[0] = true;
+                if (pt != null && pt.length == 2) {
+                    fresh[0] |= TakeoverUi.beginInputAndGlide(ctx, "find_tap", pt[0], pt[1]);
+                    TakeoverUi.onTapDown(pt[0], pt[1], 60L);
+                } else {
+                    fresh[0] |= TakeoverUi.beginNonPointAction(ctx, "find_tap");
+                }
+            });
+            return ok ? null : "label_not_found";
+        } finally {
+            if (started[0]) {
+                TakeoverUi.finishInput(ctx, ok, fresh[0]);
+            }
+        }
     }
 
     /** A captured frame, ready to upload. */
@@ -165,15 +223,21 @@ public final class ScreenGestures {
 
     /**
      * Snapshot via the accessibility service's takeScreenshot,
-     * scaled to SHOT_MAX_EDGE and JPEG-encoded. Returns null when
-     * the service is down or the platform refuses (e.g. a secure
-     * window is foreground — FLAG_SECURE content captures black /
-     * fails, which is the platform's rule, reported as no frame).
+     * scaled to SHOT_MAX_EDGE and JPEG-encoded. Suppresses the takeover
+     * overlay around capture so frames show the app without border,
+     * label, or cursor. Returns null when the service is down or the
+     * platform refuses (e.g. a FLAG_SECURE window).
      */
     public static Frame snapshot(Context ctx) {
         VoiceAccessibilityService s = service();
         if (s == null) return null;
-        Bitmap bmp = s.screenCaptureBitmap();
+        TakeoverUi.suppressForScreenshot(true);
+        Bitmap bmp;
+        try {
+            bmp = s.screenCaptureBitmap();
+        } finally {
+            TakeoverUi.suppressForScreenshot(false);
+        }
         if (bmp == null) return null;
         try {
             Bitmap scaled = scaleDown(bmp, SHOT_MAX_EDGE);

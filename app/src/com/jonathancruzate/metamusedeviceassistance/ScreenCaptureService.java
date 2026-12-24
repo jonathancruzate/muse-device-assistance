@@ -168,8 +168,8 @@ public class ScreenCaptureService extends Service {
         Store.put(this, Store.K_SCREEN_LAST_ERROR, "");
         BridgeLog.log(this, "SCREEN", "streaming started " + frameW + "x" + frameH);
         updateNotification("Muse is viewing this screen");
-        // v1.43: a stream is a takeover session — the live pill
-        // appears for the whole stream, inputs or not.
+        // v1.58.0: a stream is a takeover session; the overlay border
+        // and label stay visible for the whole stream.
         TakeoverUi.onStreamingStart(this);
         final android.content.Context appCtx = getApplicationContext();
         if (net != null) {
@@ -287,10 +287,8 @@ public class ScreenCaptureService extends Service {
 
     @Override
     public void onDestroy() {
-        // v1.43: stream teardown ends the takeover session (pill +
-        // overlay) unless fresh inputs keep it alive — endSession
-        // is unconditional here because a stopped stream with no
-        // further input is exactly a finished takeover.
+        // v1.58.0: stream teardown ends the takeover session so the
+        // overlay fades out and detaches.
         TakeoverUi.endSession(this);
         tornDown = true;
         long frames = ScreenState.sessionFrames;

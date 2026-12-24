@@ -8,10 +8,12 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Display;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
@@ -21,6 +23,7 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * VoiceAccessibilityService — the accessibility half of the v1.5
@@ -78,6 +81,7 @@ public class VoiceAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        TakeoverUi.onServiceDestroyed();
         if (instance == this) instance = null;
         super.onDestroy();
     }
@@ -1663,56 +1667,83 @@ public class VoiceAccessibilityService extends AccessibilityService {
         }
     }
 
-    // ---- v1.43 takeover overlay (TakeoverUi) ----------------------
-    // The touch-indicator canvas rides a TYPE_ACCESSIBILITY_OVERLAY
-    // window: the accessibility grant this service already holds is
-    // the only permission it needs (no draw-over-apps appop), and
-    // the window composites into takeScreenshot frames, so Muse's
-    // own frames show the indicators too. NOT_TOUCHABLE +
-    // NOT_FOCUSABLE: it can never intercept input.
+    // ---- v1.58.0 takeover overlay (TakeoverUi / AgentOverlay) -------
+    // Single full-screen TYPE_ACCESSIBILITY_OVERLAY window covering the
+    // physical display edge (including system bars and cutouts) so the
+    // border sits on the display outline and cursor coordinates match
+    // dispatchGesture screen space. NOT_TOUCHABLE + NOT_FOCUSABLE +
+    // NOT_TOUCH_MODAL: never intercepts input.
 
-    /** Center (px) of the node the last successful screenFindTap
-     *  hit, for the takeover indicator. Null when no hit yet. */
+    /** Center (px) of the node the last screenFindTap resolved. */
     public volatile int[] lastFindTapPointPx = null;
 
-    private void recordFindTapPoint(AccessibilityNodeInfo hit) {
+    private int[] recordFindTapPoint(AccessibilityNodeInfo hit) {
         try {
             Rect r = new Rect();
             hit.getBoundsInScreen(r);
             if (r.width() > 0 || r.height() > 0) {
-                lastFindTapPointPx = new int[]{r.centerX(), r.centerY()};
+                int[] pt = new int[]{r.centerX(), r.centerY()};
+                lastFindTapPointPx = pt;
+                return pt;
             }
         } catch (Exception ignored) {}
+        return null;
     }
 
-    /** Attach a full-screen overlay view. False on any refusal. */
+    private static final class Api30Overlay {
+        static void fitNothing(WindowManager.LayoutParams lp) {
+            lp.setFitInsetsTypes(0);
+        }
+    }
+
+    /** Attach the single full-screen overlay view. False on any refusal. */
     public boolean attachFxOverlay(View v) {
         try {
             WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-            if (wm == null) return false;
+            if (wm == null || v == null) return false;
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                             | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                     PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.setTitle(AgentOverlay.WINDOW_TITLE);
+            // Overlay runs its own fade enter/exit; hide and detach must be instant.
+            lp.windowAnimations = 0;
+            if (Build.VERSION.SDK_INT >= 30) {
+                lp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                Api30Overlay.fitNothing(lp);
+            } else {
+                lp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
             wm.addView(v, lp);
             return true;
-        } catch (Exception e) {
+        } catch (Throwable t) {
             return false;
         }
     }
 
     /** Detach an overlay view previously attached above. */
     public void detachFxOverlay(View v) {
+        if (v == null) return;
         try {
             WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-            if (wm != null && v != null && v.isAttachedToWindow()) {
-                wm.removeView(v);
+            if (wm == null) return;
+            try {
+                wm.removeViewImmediate(v);
+            } catch (Throwable ignored) {
+                if (v.isAttachedToWindow()) {
+                    wm.removeView(v);
+                }
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     /** One tap at real pixels. Null on success, else the failure. */
@@ -1751,6 +1782,14 @@ public class VoiceAccessibilityService extends AccessibilityService {
 
     /** Type into the focused editable node. Null on success. */
     public String screenTypeText(String text) {
+        return screenTypeTextWithPreAction(text, null);
+    }
+
+    /**
+     * v1.58.0: resolve the focused editable node, invoke beforeType with its
+     * screen bounds so the cursor glides into the field first, then set text.
+     */
+    public String screenTypeTextWithPreAction(String text, Consumer<Rect> beforeType) {
         try {
             AccessibilityNodeInfo root = getRootInActiveWindow();
             if (root == null) return "no_active_window";
@@ -1759,6 +1798,13 @@ public class VoiceAccessibilityService extends AccessibilityService {
                 target = findEditable(root);
             }
             if (target == null) return "no_editable_focused";
+            if (beforeType != null) {
+                try {
+                    Rect bounds = new Rect();
+                    target.getBoundsInScreen(bounds);
+                    beforeType.accept(bounds);
+                } catch (Throwable ignored) {}
+            }
             Bundle args = new Bundle();
             args.putCharSequence(
                     AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
@@ -1776,31 +1822,62 @@ public class VoiceAccessibilityService extends AccessibilityService {
     /** Tap the node exactly labelled (text or description,
      *  case-insensitive) in the active window or any window. */
     public boolean screenFindTap(String label) {
+        return screenFindTapWithPreClick(label, null);
+    }
+
+    /**
+     * v1.58.0: resolve the labelled node and its clickable ancestor before
+     * clicking, invoke beforeClick with the node center (px) so the cursor
+     * glides and presses at the target first, then perform ACTION_CLICK.
+     */
+    public boolean screenFindTapWithPreClick(String label, Consumer<int[]> beforeClick) {
         AccessibilityNodeInfo root = null;
         try { root = getRootInActiveWindow(); } catch (Exception ignored) {}
         if (root != null) {
             AccessibilityNodeInfo hit = findByExactLabel(root, label);
-            if (hit != null) {
-                recordFindTapPoint(hit);
-                if (clickNode(hit)) return true;
+            AccessibilityNodeInfo clickable = clickableAncestor(hit);
+            if (clickable != null) {
+                int[] pt = recordFindTapPoint(hit);
+                if (beforeClick != null) {
+                    try { beforeClick.accept(pt); } catch (Throwable ignored) {}
+                }
+                if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
             }
         }
         try {
             List<AccessibilityWindowInfo> wins = getWindows();
             if (wins != null) {
                 for (AccessibilityWindowInfo w : wins) {
+                    if (w == null) continue;
+                    CharSequence title = w.getTitle();
+                    if (title != null && AgentOverlay.WINDOW_TITLE.contentEquals(title)) continue;
                     AccessibilityNodeInfo r = null;
                     try { r = w.getRoot(); } catch (Exception ignored) {}
                     if (r == null || r == root) continue;
                     AccessibilityNodeInfo hit = findByExactLabel(r, label);
-                    if (hit != null) {
-                        recordFindTapPoint(hit);
-                        if (clickNode(hit)) return true;
+                    AccessibilityNodeInfo clickable = clickableAncestor(hit);
+                    if (clickable != null) {
+                        int[] pt = recordFindTapPoint(hit);
+                        if (beforeClick != null) {
+                            try { beforeClick.accept(pt); } catch (Throwable ignored) {}
+                        }
+                        if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                            return true;
+                        }
                     }
                 }
             }
         } catch (Exception ignored) {}
         return false;
+    }
+
+    private AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo node) {
+        AccessibilityNodeInfo n = node;
+        while (n != null) {
+            if (n.isClickable()) return n;
+            n = n.getParent();
+        }
+        return null;
     }
 
     private AccessibilityNodeInfo findByExactLabel(AccessibilityNodeInfo node, String label) {

@@ -150,8 +150,6 @@ public final class ShellBridge {
                     : "shizuku_status".equals(ng.op)
                             || "app_force_stop".equals(ng.op)
                     ? ShizukuBoost.executeTemplate(ctx, ng.op, ng.arg)
-                    : "pill_post".equals(ng.op) || "pill_clear".equals(ng.op)
-                    ? TakeoverUi.executePillMessage(ctx, ng.op, ng.args)
                     : NativeCommands.execute(ctx, ng.op, ng.arg);
             BridgeLog.log(ctx, "SHELL", logId + " native " + template
                     + " -> ok=" + r.ok + " " + r.ms + "ms"

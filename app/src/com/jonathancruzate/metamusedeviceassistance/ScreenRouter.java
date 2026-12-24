@@ -211,11 +211,10 @@ public final class ScreenRouter {
         if (!ScreenGestures.accessibilityRunning()) {
             return refuse("accessibility_not_running", t0);
         }
-        // v1.43: a shot is a takeover action too — the pill says
-        // "Muse is reading the screen", and a fresh marker re-draws
-        // the last action point so THIS frame shows where it landed.
+        // v1.58.0: a shot starts/extends the takeover session (border +
+        // label) while ScreenGestures.snapshot suppresses the overlay
+        // during capture so the frame shows the app cleanly.
         TakeoverUi.onRead(ctx);
-        TakeoverUi.replayLastPoint(ctx);
         ScreenGestures.Frame f = ScreenGestures.snapshot(ctx);
         if (f == null) {
             Store.put(ctx, Store.K_SCREEN_LAST_ERROR, "snapshot_failed_or_secure_window");
@@ -261,8 +260,8 @@ public final class ScreenRouter {
     }
 
     private static LoopbackAdb.Result stop(Context ctx, long t0) {
-        // v1.43: an explicit stop ends the takeover session too —
-        // pill cancelled, overlay detached, immediately.
+        // v1.58.0: an explicit stop ends the takeover session too:
+        // overlay fades out and detaches.
         TakeoverUi.endSession(ctx);
         ScreenState.stopRequested = true;
         try {

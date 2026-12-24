@@ -139,6 +139,9 @@ public class BridgeService extends Service {
         // every service start, so a fresh install or upgrade lands
         // with the components DISABLED while the module is off.
         if (!DeviceProfile.isTv(this)) VoicemailModule.reconcileComponents(this);
+        // v1.58.0: clear any stale pre-v1.58 takeover/message notifications
+        // and channels on first start after upgrade.
+        TakeoverUi.cleanupLegacyPillsOnce(this);
         AdbBridge.startDiscovery(this);
         // v1.7 push observers: ContentObservers + dialer callback,
         // registered on this service's handler thread, gated per
