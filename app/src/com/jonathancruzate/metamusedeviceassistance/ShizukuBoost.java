@@ -1,7 +1,11 @@
 package com.jonathancruzate.metamusedeviceassistance;
 
 import android.content.ComponentName;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.os.IBinder;
@@ -133,6 +137,19 @@ public final class ShizukuBoost {
                 o.put("heal_attempts",
                         Store.getLong(ctx, Store.K_SHIZUKU_HEAL_ATTEMPTS, 0));
             }
+            // v1.57.2: binder-pending and self-restart telemetry.
+            o.put("was_granted",
+                    Store.getBool(ctx, Store.K_SHIZUKU_WAS_GRANTED, false));
+            long pendingSince = Store.getLong(ctx, Store.K_SHIZUKU_BINDER_PENDING_SINCE, 0L);
+            if (pendingSince > 0L) o.put("binder_pending_since", pendingSince);
+            long pendingTicks = Store.getLong(ctx, Store.K_SHIZUKU_BINDER_PENDING_TICKS, 0L);
+            if (pendingTicks > 0L) o.put("binder_pending_ticks", pendingTicks);
+            long serverPid = Store.getLong(ctx, Store.K_SHIZUKU_SERVER_PID, 0L);
+            if (serverPid > 0L) o.put("server_pid", serverPid);
+            long selfRestartAt = Store.getLong(ctx, Store.K_SHIZUKU_SELF_RESTART_AT, 0L);
+            if (selfRestartAt > 0L) o.put("self_restart_at", selfRestartAt);
+            long selfRestartCount = Store.getLong(ctx, Store.K_SHIZUKU_SELF_RESTART_COUNT, 0L);
+            if (selfRestartCount > 0L) o.put("self_restart_count", selfRestartCount);
             String lastLane = Store.get(ctx, Store.K_SHIZUKU_LAST_LANE, "");
             if (!lastLane.isEmpty()) {
                 o.put("last_lane", lastLane);
@@ -145,6 +162,8 @@ public final class ShizukuBoost {
 
     public static String statusText(Context ctx) {
         State s = state(ctx);
+        long pendingTicks = Store.getLong(ctx, Store.K_SHIZUKU_BINDER_PENDING_TICKS, 0L);
+        long selfRestarts = Store.getLong(ctx, Store.K_SHIZUKU_SELF_RESTART_COUNT, 0L);
         return "shizuku installed=" + s.installed
                 + " running=" + s.running
                 + " granted=" + s.granted
@@ -153,7 +172,11 @@ public final class ShizukuBoost {
                 + (s.shizukuVersion.isEmpty() ? ""
                         : " shizuku_version=" + s.shizukuVersion)
                 + " server_version=" + s.serverVersion
-                + " uid=" + s.uid;
+                + " uid=" + s.uid
+                + (pendingTicks > 0L
+                        ? " binder_pending_ticks=" + pendingTicks : "")
+                + (selfRestarts > 0L
+                        ? " self_restarts=" + selfRestarts : "");
     }
 
     /** UI text for MainActivity's Boost section. Quiet when absent. */
@@ -413,11 +436,92 @@ public final class ShizukuBoost {
      * gave (grants persist in Shizuku's server config,
      * /data/user_de/0/com.android.shell/shizuku.json).
      */
+    // v1.57.2: mutual-healing binder-pending self-restart bounds.
+    // Shizuku delivers its binder only when a client process starts; if the
+    // server restarts under an already-running DA process, pingBinder stays
+    // false until DA restarts. Self-restart is bounded to at most once per
+    // server PID episode, after >=3 pending ticks (~3 min), with a 6h
+    // cooldown, only for a previously granted app while idle.
+    private static final long BINDER_PENDING_MIN_TICKS = 3L;
+    private static final long SELF_RESTART_COOLDOWN_MS = 6L * 60L * 60L * 1000L;
+    private static final int SELF_RESTART_ALARM_REQ = 5702;
+    private static final long SELF_RESTART_ALARM_DELAY_MS = 5000L;
+
+    private static long parseFirstPid(String out) {
+        if (out == null) return 0L;
+        String trimmed = out.trim();
+        if (trimmed.isEmpty()) return 0L;
+        String first = trimmed.split("\\s+")[0];
+        try {
+            long pid = Long.parseLong(first);
+            return pid > 0L ? pid : 0L;
+        } catch (NumberFormatException ignored) {
+            return 0L;
+        }
+    }
+
+    private static void clearBinderPending(Context ctx) {
+        if (Store.getLong(ctx, Store.K_SHIZUKU_BINDER_PENDING_SINCE, 0L) != 0L
+                || Store.getLong(ctx, Store.K_SHIZUKU_BINDER_PENDING_TICKS, 0L) != 0L
+                || Store.getLong(ctx, Store.K_SHIZUKU_SERVER_PID, 0L) != 0L) {
+            Store.prefs(ctx).edit()
+                    .putLong(Store.K_SHIZUKU_BINDER_PENDING_SINCE, 0L)
+                    .putLong(Store.K_SHIZUKU_BINDER_PENDING_TICKS, 0L)
+                    .putLong(Store.K_SHIZUKU_SERVER_PID, 0L)
+                    .apply();
+        }
+    }
+
+    // v1.57.2: commit recovery markers synchronously before killing this
+    // process so the new process re-receives the Shizuku binder, reports
+    // promptly, and does not loop on the same server PID.
+    private static void selfRestartForBinder(Context ctx, long pid, long ticks, long now) {
+        long count = Store.getLong(ctx, Store.K_SHIZUKU_SELF_RESTART_COUNT, 0L) + 1L;
+        Store.prefs(ctx).edit()
+                .putString(Store.K_SHIZUKU_HEAL_RESULT, "binder_pending_self_restart")
+                .putLong(Store.K_SHIZUKU_HEAL_AT, now)
+                .putLong(Store.K_SHIZUKU_SELF_RESTART_AT, now)
+                .putLong(Store.K_SHIZUKU_SELF_RESTART_COUNT, count)
+                .putLong(Store.K_SHIZUKU_SELF_RESTART_PID, pid)
+                .putLong(Store.K_SHIZUKU_SELF_RESTART_NEXT_AT,
+                        now + SELF_RESTART_COOLDOWN_MS)
+                .putBoolean(Store.K_UPDATE_REPORT_DUE, true)
+                .putLong(Store.K_SHIZUKU_BINDER_PENDING_SINCE, 0L)
+                .putLong(Store.K_SHIZUKU_BINDER_PENDING_TICKS, 0L)
+                .putLong(Store.K_SHIZUKU_SERVER_PID, 0L)
+                .commit();
+        BridgeLog.log(ctx, "SHIZUKU",
+                "self-restart for binder delivery: pid=" + pid
+                        + " ticks=" + ticks + " count=" + count);
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                Intent i = new Intent(ctx, BridgeService.class);
+                PendingIntent pi = PendingIntent.getForegroundService(
+                        ctx, SELF_RESTART_ALARM_REQ, i,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,
+                        now + SELF_RESTART_ALARM_DELAY_MS, pi);
+            }
+        } catch (Exception e) {
+            BridgeLog.log(ctx, "SHIZUKU", "self-restart alarm schedule failed: "
+                    + e.getClass().getSimpleName() + " " + e.getMessage());
+        }
+        android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
     public static void tick(Context ctx) {
         try {
             State s = state(ctx);
             if (!s.installed) return;
             if (s.running) {
+                if (s.granted && !Store.getBool(ctx, Store.K_SHIZUKU_WAS_GRANTED, false)) {
+                    Store.prefs(ctx).edit()
+                            .putBoolean(Store.K_SHIZUKU_WAS_GRANTED, true)
+                            .putLong(Store.K_SHIZUKU_GRANTED_AT, System.currentTimeMillis())
+                            .apply();
+                }
+                clearBinderPending(ctx);
                 if (Store.getLong(ctx, Store.K_SHIZUKU_HEAL_ATTEMPTS, 0) > 0) {
                     Store.put(ctx, Store.K_SHIZUKU_HEAL_ATTEMPTS, 0L);
                 }
@@ -425,10 +529,72 @@ public final class ShizukuBoost {
             }
             if (!Store.getBool(ctx, Store.K_SHELL_PAIRED, false)
                     || !Store.getBool(ctx, Store.K_SHELL_ON, false)) return;
+            if (!LoopbackAdb.adbReady(ctx)) return;
             long now = System.currentTimeMillis();
+            // v1.57.2: check pidof every tick (before the 30-min heal gate)
+            // so binder-pending episodes accrue at the 60 s cadence.
+            LoopbackAdb.Result pidRes = LoopbackAdb.execute(ctx,
+                    new String[]{"pidof", "shizuku_server"});
+            long pid = (pidRes.ok && pidRes.stdoutTail != null)
+                    ? parseFirstPid(pidRes.stdoutTail) : 0L;
+            if (pid > 0L) {
+                long storedPid = Store.getLong(ctx, Store.K_SHIZUKU_SERVER_PID, 0L);
+                long since;
+                long ticks;
+                if (pid != storedPid) {
+                    since = now;
+                    ticks = 1L;
+                } else {
+                    since = Store.getLong(ctx, Store.K_SHIZUKU_BINDER_PENDING_SINCE, now);
+                    if (since <= 0L) since = now;
+                    ticks = Store.getLong(ctx, Store.K_SHIZUKU_BINDER_PENDING_TICKS, 0L) + 1L;
+                }
+                boolean wasGranted = Store.getBool(ctx, Store.K_SHIZUKU_WAS_GRANTED, false);
+                SharedPreferences.Editor ed = Store.prefs(ctx).edit()
+                        .putLong(Store.K_SHIZUKU_SERVER_PID, pid)
+                        .putLong(Store.K_SHIZUKU_BINDER_PENDING_SINCE, since)
+                        .putLong(Store.K_SHIZUKU_BINDER_PENDING_TICKS, ticks);
+                // Seed prior-grant evidence from any completed boosted verb.
+                if (!wasGranted && !Store.get(ctx, Store.K_SHIZUKU_LAST_LANE, "").isEmpty()) {
+                    wasGranted = true;
+                    ed.putBoolean(Store.K_SHIZUKU_WAS_GRANTED, true);
+                }
+                ed.apply();
+                boolean eligible = wasGranted
+                        && ticks >= BINDER_PENDING_MIN_TICKS
+                        && pid != Store.getLong(ctx, Store.K_SHIZUKU_SELF_RESTART_PID, 0L)
+                        && now >= Store.getLong(ctx, Store.K_SHIZUKU_SELF_RESTART_NEXT_AT, 0L)
+                        && Store.getBool(ctx, Store.K_SERVICE_ON, false)
+                        && !VoiceState.isActive(ctx)
+                        && !VoiceState.pendingVoiceLaunch
+                        && !VoiceState.unlockInFlight
+                        && !VoiceState.combinedCallPending
+                        && !VoiceState.holdBridgeForSessionLive
+                        && !VoiceState.awaitingVoiceTap
+                        && !ScreenState.streaming
+                        && !ShellBridge.isExecuting();
+                if (eligible) {
+                    selfRestartForBinder(ctx, pid, ticks, now);
+                    return;
+                }
+                String prevResult = Store.get(ctx, Store.K_SHIZUKU_HEAL_RESULT, "");
+                if (!"server_running_binder_pending".equals(prevResult)) {
+                    Store.prefs(ctx).edit()
+                            .putLong(Store.K_SHIZUKU_HEAL_AT, now)
+                            .putString(Store.K_SHIZUKU_HEAL_RESULT,
+                                    "server_running_binder_pending")
+                            .apply();
+                    BridgeLog.log(ctx, "SHIZUKU",
+                            "server process present (pid " + pid
+                                    + ", ticks " + ticks
+                                    + ") but binder not delivered to this "
+                                    + "process; standing down");
+                }
+                return;
+            }
+            clearBinderPending(ctx);
             long nextAt = Store.getLong(ctx, Store.K_SHIZUKU_HEAL_NEXT_AT, 0);
             if (now < nextAt) return;
-            if (!LoopbackAdb.adbReady(ctx)) return;
             Store.put(ctx, Store.K_SHIZUKU_HEAL_NEXT_AT,
                     now + HEAL_MIN_INTERVAL_MS);
             long attempts = Store.getLong(ctx, Store.K_SHIZUKU_HEAL_ATTEMPTS, 0) + 1;
@@ -441,27 +607,6 @@ public final class ShizukuBoost {
                 BridgeLog.log(ctx, "SHIZUKU",
                         "restart attempt " + attempts
                                 + " -> starter_path_unavailable");
-                return;
-            }
-            // Binder delivery goes to a client app when its process
-            // starts; a server restarted under an already-running
-            // DA process leaves pingBinder false even though the
-            // server is up (verified live 2026-12-22). Never
-            // restart a live server chasing our own binder: check
-            // the process first and stand down if it exists. The
-            // binder lands on DA's next process start (install,
-            // reboot, relaunch).
-            LoopbackAdb.Result pid = LoopbackAdb.execute(ctx,
-                    new String[]{"pidof", "shizuku_server"});
-            if (pid.ok && pid.stdoutTail != null
-                    && !pid.stdoutTail.trim().isEmpty()) {
-                Store.put(ctx, Store.K_SHIZUKU_HEAL_RESULT,
-                        "server_running_binder_pending");
-                BridgeLog.log(ctx, "SHIZUKU",
-                        "server process present (pid "
-                                + pid.stdoutTail.trim()
-                                + ") but binder not delivered to this "
-                                + "process; not restarting");
                 return;
             }
             BridgeLog.log(ctx, "SHIZUKU", "installed but not running; "

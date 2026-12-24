@@ -83,7 +83,26 @@ public final class ShellBridge {
      * the SAME loopback execution. Callers own their own result
      * reporting and bookkeeping. Never throws.
      */
+    // v1.57.2: track in-flight command execution so ShizukuBoost never
+    // self-restarts mid-command.
+    private static final java.util.concurrent.atomic.AtomicInteger EXECUTING =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+
+    public static boolean isExecuting() {
+        return EXECUTING.get() > 0;
+    }
+
     public static LoopbackAdb.Result executeGated(Context ctx,
+            String template, java.util.List<String> args, String logId) {
+        EXECUTING.incrementAndGet();
+        try {
+            return executeGatedInner(ctx, template, args, logId);
+        } finally {
+            EXECUTING.decrementAndGet();
+        }
+    }
+
+    private static LoopbackAdb.Result executeGatedInner(Context ctx,
             String template, java.util.List<String> args, String logId) {
         // v1.5: native (on-device) templates are gated by the same
         // allowlist class but never become shell text.

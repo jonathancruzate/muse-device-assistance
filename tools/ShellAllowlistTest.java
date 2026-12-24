@@ -531,6 +531,11 @@ public class ShellAllowlistTest {
     ShellAllowlist.NativeGate dpGet = ShellAllowlist.checkNative("duo_panels_get", List.of());
     expect(dpGet.allowed && "duo_panels_get".equals(dpGet.op), "duo_panels_get native gate");
     expect(!ShellAllowlist.checkNative("duo_panels_get", List.of("ro.build.id")).allowed, "duo_panels_get arg refused (no property smuggling)");
+    expect(!ShellAllowlist.check("duo_shizuku_status", List.of()).allowed, "duo_shizuku_status refused at shell gate (native since v1.57.2)");
+    expect(ShellAllowlist.isNativeTemplate("duo_shizuku_status"), "duo_shizuku_status is native (v1.57.2)");
+    ShellAllowlist.NativeGate dsStatus = ShellAllowlist.checkNative("duo_shizuku_status", List.of());
+    expect(dsStatus.allowed && "duo_shizuku_status".equals(dsStatus.op), "duo_shizuku_status native gate");
+    expect(!ShellAllowlist.checkNative("duo_shizuku_status", List.of("extra")).allowed, "duo_shizuku_status arg refused (takes no args)");
 
     // ---- v1.29 Duo debug mode templates ----
     // Native (on-device) fixed ops: the template name is the whole

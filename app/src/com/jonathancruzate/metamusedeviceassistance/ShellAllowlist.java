@@ -367,6 +367,7 @@ public final class ShellAllowlist {
             "duo_debug_off",       // args: none -> plugin: clear Duo debug flag
             "duo_debug_get",       // args: none -> plugin: effective debug state
             "duo_panels_get",      // args: none -> plugin: read panels prop (read-only)
+            "duo_shizuku_status",  // args: none -> plugin: Duo Shizuku status (v1.57.2)
             // ---- v1.56.0 Muse Timeline plugin routing ----
             // One plugin app, two namespaces that never alias:
             // timeline_* is Google Maps Timeline export sync,
@@ -597,6 +598,9 @@ public final class ShellAllowlist {
             case "duo_panels_get":
                 if (!args.isEmpty()) return nRefuse("takes no args");
                 return nAllow("duo_panels_get");
+            case "duo_shizuku_status":
+                if (!args.isEmpty()) return nRefuse("takes no args");
+                return nAllow("duo_shizuku_status");
             // ---- v1.5.1 Galaxy Buds plugin routing ----
             case "buds_status":
                 if (!args.isEmpty()) return nRefuse("takes no args");

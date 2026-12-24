@@ -345,6 +345,16 @@ public final class Store {
     public static final String K_SHIZUKU_LAST_LANE = "shizuku_last_lane";
     public static final String K_SHIZUKU_LAST_VERB = "shizuku_last_verb";
     public static final String K_SHIZUKU_LAST_AT = "shizuku_last_at";
+    // v1.57.2: binder-pending detection and bounded self-restart state.
+    public static final String K_SHIZUKU_WAS_GRANTED = "shizuku_was_granted";
+    public static final String K_SHIZUKU_GRANTED_AT = "shizuku_granted_at";
+    public static final String K_SHIZUKU_BINDER_PENDING_SINCE = "shizuku_binder_pending_since";
+    public static final String K_SHIZUKU_BINDER_PENDING_TICKS = "shizuku_binder_pending_ticks";
+    public static final String K_SHIZUKU_SERVER_PID = "shizuku_server_pid";
+    public static final String K_SHIZUKU_SELF_RESTART_AT = "shizuku_self_restart_at";
+    public static final String K_SHIZUKU_SELF_RESTART_COUNT = "shizuku_self_restart_count";
+    public static final String K_SHIZUKU_SELF_RESTART_PID = "shizuku_self_restart_pid";
+    public static final String K_SHIZUKU_SELF_RESTART_NEXT_AT = "shizuku_self_restart_next_at";
     public static final String K_CAMERA_LAST_SNAP_AT = "camera_last_snap_at"; // epoch ms of last successful capture
     public static final String K_CAMERA_LAST_STATUS = "camera_last_status";   // last outcome (short string)
     public static final String K_CAMERA_LAST_SHA = "camera_last_sha";         // sha256 of the last captured JPEG
