@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- MuseTheme, dark set (VDS dark palette; see values/styles.xml). -->
+<!-- Suite design system tokens, dark (DESIGN-SYSTEM.md in repo root). -->
 <resources>
-    <style name="MuseTheme" parent="@android:style/Theme.Material">
-        <item name="android:colorAccent">#007FFD</item>
-        <item name="android:windowBackground">#050505</item>
-        <item name="android:textColorPrimary">#F5F5F5</item>
-        <item name="android:textColorSecondary">#99F5F5F5</item>
-        <item name="android:textColorTertiary">#66F5F5F5</item>
-        <item name="android:colorControlNormal">#99F5F5F5</item>
-        <item name="android:colorControlActivated">#007FFD</item>
-        <item name="android:colorControlHighlight">#1AFFFFFF</item>
-        <item name="android:colorButtonNormal">#28292B</item>
+    <style name="MuseTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#F2F2F7</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:textColorPrimary">#F2F2F7</item>
+        <item name="android:textColorSecondary">#98989F</item>
+        <item name="android:textColorTertiary">#98989F</item>
+        <item name="android:colorControlNormal">#98989F</item>
+        <item name="android:colorControlActivated">#F2F2F7</item>
+        <item name="android:colorControlHighlight">#1A3A3A3C</item>
+        <item name="android:colorButtonNormal">#3A3A3C</item>
         <item name="android:alertDialogTheme">@android:style/Theme.Material.Dialog.Alert</item>
     </style>
 </resources>

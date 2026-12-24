@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
     private int[] wideAnchorUnits;
     private LinearLayout wideDetailCol;
     private ScrollView wideDetailScroll;
+    private LinearLayout wideListPane;
     private ScrollView wideListScroll;
     private LinearLayout wideRail;
     private LinearLayout[] wideRailItems;
@@ -77,6 +78,7 @@ public class MainActivity extends Activity {
     private View[] wideListRows;
     private boolean railExpanded;
     private int selectedUnit;
+    private int lastAnchorUnit;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -827,6 +829,7 @@ public class MainActivity extends Activity {
                     new android.widget.FrameLayout(this);
             frame.addView(scroll);
             frame.addView(buildPillNav(scroll, sectionHeaders));
+            applySystemBarInsets(frame);
             setContentView(frame);
         }
         refresh();
@@ -1231,6 +1234,10 @@ public class MainActivity extends Activity {
      * are secondary, behind the dotted separator.
      */
     private View buildWideRoot(LinearLayout contentRoot, int pad) {
+        int widthDp = getResources().getConfiguration().screenWidthDp;
+        LayoutPolicy.WindowClass wc = LayoutPolicy.windowClass(widthDp);
+        railExpanded = LayoutPolicy.defaultRailExpanded(widthDp);
+
         wideUnitNames = new java.util.ArrayList<>();
         wideUnitViews = new java.util.ArrayList<>();
         java.util.List<View> current = null;
@@ -1259,12 +1266,28 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setBackgroundColor(VdsUi.bg(this));
+        applySystemBarInsets(root);
         root.addView(buildRail(labels));
+
+        // List pane: pinned header row above scrolling section list so the
+        // title never overlaps or clips the first row ("Status").
+        wideListPane = new LinearLayout(this);
+        wideListPane.setOrientation(LinearLayout.VERTICAL);
+        wideListPane.setBackgroundColor(VdsUi.bg(this));
+        View header = buildHeader();
+        header.setPadding((int) VdsUi.dp(this, 12), (int) VdsUi.dp(this, 8),
+                (int) VdsUi.dp(this, 4), (int) VdsUi.dp(this, 4));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        hlp.setMargins(0, (int) VdsUi.dp(this, 4), 0, (int) VdsUi.dp(this, 4));
+        header.setLayoutParams(hlp);
+        wideListPane.addView(header);
 
         LinearLayout listCol = new LinearLayout(this);
         listCol.setOrientation(LinearLayout.VERTICAL);
-        listCol.setPadding(pad, pad, (int) VdsUi.dp(this, 8), pad);
-        listCol.addView(buildHeader());
+        listCol.setPadding((int) VdsUi.dp(this, 8), (int) VdsUi.dp(this, 4),
+                (int) VdsUi.dp(this, 8), pad);
         wideListRows = new View[wideUnitNames.size()];
         for (int i = 0; i < wideUnitNames.size(); i++) {
             final int idx = i;
@@ -1274,18 +1297,20 @@ public class MainActivity extends Activity {
             row.setClickable(true);
             row.setFocusable(true);
             row.setContentDescription(wideUnitNames.get(i));
-            row.setMinimumHeight((int) VdsUi.dp(this, 52));
+            row.setMinimumHeight((int) VdsUi.dp(this, 48));
             row.setPadding((int) VdsUi.dp(this, 14), 0,
                     (int) VdsUi.dp(this, 14), 0);
-            TextView name = VdsUi.text(this, wideUnitNames.get(i), 16,
+            TextView name = VdsUi.text(this, wideUnitNames.get(i), 15,
                     500, VdsUi.textPrimary(this));
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             row.addView(name, new LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    (int) VdsUi.dp(this, 52));
-            lp.setMargins(0, (int) VdsUi.dp(this, 2), 0,
-                    (int) VdsUi.dp(this, 2));
+                    (int) VdsUi.dp(this, 48));
+            lp.setMargins(0, (int) VdsUi.dp(this, 1), 0,
+                    (int) VdsUi.dp(this, 1));
             row.setLayoutParams(lp);
             row.setOnClickListener(v -> selectUnit(idx));
             wideListRows[i] = row;
@@ -1293,19 +1318,53 @@ public class MainActivity extends Activity {
         }
         wideListScroll = new ScrollView(this);
         wideListScroll.setBackgroundColor(VdsUi.bg(this));
+        wideListScroll.setFillViewport(true);
         wideListScroll.addView(listCol);
-        wideListScroll.setLayoutParams(new LinearLayout.LayoutParams(
+        wideListPane.addView(wideListScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        wideListPane.setLayoutParams(new LinearLayout.LayoutParams(
                 (int) VdsUi.dp(this, LayoutPolicy.listPaneWidthDp(
-                        getResources().getConfiguration().screenWidthDp,
-                        railExpanded)),
+                        widthDp, railExpanded)),
                 LinearLayout.LayoutParams.MATCH_PARENT));
-        root.addView(wideListScroll);
+        root.addView(wideListPane);
 
-        wideDetailCol = new LinearLayout(this);
+        // Detail content capped at DETAIL_CONTENT_MAX_DP (720dp) and centered
+        // inside the rounded detail card on wide/large displays.
+        final int detailPad = (int) VdsUi.dp(this,
+                wc == LayoutPolicy.WindowClass.MEDIUM ? 16 : 20);
+        final int maxContentPx = (int) VdsUi.dp(this,
+                LayoutPolicy.DETAIL_CONTENT_MAX_DP);
+        wideDetailCol = new LinearLayout(this) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int w = View.MeasureSpec.getSize(widthMeasureSpec);
+                int mode = View.MeasureSpec.getMode(widthMeasureSpec);
+                if (w > maxContentPx) {
+                    widthMeasureSpec = View.MeasureSpec.makeMeasureSpec(
+                            maxContentPx,
+                            mode == View.MeasureSpec.UNSPECIFIED
+                                    ? View.MeasureSpec.AT_MOST
+                                    : mode);
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            }
+        };
         wideDetailCol.setOrientation(LinearLayout.VERTICAL);
-        wideDetailCol.setPadding(pad, pad, pad, pad);
+        wideDetailCol.setPadding(detailPad, detailPad, detailPad, detailPad);
+
+        android.widget.FrameLayout detailCenter =
+                new android.widget.FrameLayout(this);
+        detailCenter.addView(wideDetailCol,
+                new android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                        android.view.Gravity.CENTER_HORIZONTAL
+                                | android.view.Gravity.TOP));
+
         wideDetailScroll = new ScrollView(this);
-        wideDetailScroll.addView(wideDetailCol);
+        wideDetailScroll.setFillViewport(true);
+        wideDetailScroll.addView(detailCenter);
+
         // Detail as the one large rounded card (28dp radius).
         android.graphics.drawable.GradientDrawable card =
                 new android.graphics.drawable.GradientDrawable();
@@ -1330,6 +1389,39 @@ public class MainActivity extends Activity {
 
         selectUnit(0);
         return root;
+    }
+
+    /** Apply system bar, display cutout, and IME insets as padding on the
+     *  activity root so edge-to-edge bars never overlap header or nav. */
+    private void applySystemBarInsets(View target) {
+        final int baseL = target.getPaddingLeft();
+        final int baseT = target.getPaddingTop();
+        final int baseR = target.getPaddingRight();
+        final int baseB = target.getPaddingBottom();
+        target.setOnApplyWindowInsetsListener((v, insets) -> {
+            int l;
+            int t;
+            int r;
+            int b;
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets sys = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars()
+                                | android.view.WindowInsets.Type.displayCutout()
+                                | android.view.WindowInsets.Type.ime());
+                l = sys.left;
+                t = sys.top;
+                r = sys.right;
+                b = sys.bottom;
+            } else {
+                l = insets.getSystemWindowInsetLeft();
+                t = insets.getSystemWindowInsetTop();
+                r = insets.getSystemWindowInsetRight();
+                b = insets.getSystemWindowInsetBottom();
+            }
+            v.setPadding(baseL + l, baseT + t, baseR + r, baseB + b);
+            return insets;
+        });
+        target.requestApplyInsets();
     }
 
     /** Regrouped section headers are the 13sp muted TextViews. */
@@ -1363,6 +1455,7 @@ public class MainActivity extends Activity {
                         (int) VdsUi.dp(this, 4),
                         (int) VdsUi.dp(this, 8));
             }
+            tuneWideDetailTree(v);
             wideDetailCol.addView(v);
         }
         wideDetailScroll.post(() -> wideDetailScroll.scrollTo(0, 0));
@@ -1373,8 +1466,69 @@ public class MainActivity extends Activity {
         for (int i = 0; i < wideAnchorUnits.length; i++) {
             if (wideAnchorUnits[i] <= idx) anchor = i;
         }
+        lastAnchorUnit = anchor;
         for (int i = 0; i < wideRailItems.length; i++) {
             styleRailItem(wideRailItems[i], i == anchor);
+        }
+    }
+
+    /**
+     * Keep wide-mode controls proportional inside the detail card without
+     * altering listeners, view identity, or compact phone (<600dp) layout.
+     */
+    private void tuneWideDetailTree(View v) {
+        if (v == null || wideDetailCol == null) return;
+        if (v instanceof Button) {
+            Button b = (Button) v;
+            int minW = (int) VdsUi.dp(this, LayoutPolicy.DETAIL_BUTTON_MIN_DP);
+            int maxW = (int) VdsUi.dp(this, LayoutPolicy.DETAIL_BUTTON_MAX_DP);
+            b.setMinWidth(minW);
+            b.setMinimumWidth(minW);
+            b.setMaxWidth(maxW);
+            android.view.ViewGroup.LayoutParams lp = b.getLayoutParams();
+            if (lp instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams ll = (LinearLayout.LayoutParams) lp;
+                if (ll.weight == 0f) {
+                    ll.width = LinearLayout.LayoutParams.WRAP_CONTENT;
+                    ll.gravity = android.view.Gravity.START;
+                    b.setLayoutParams(ll);
+                }
+            }
+            return;
+        }
+        if (v instanceof EditText) {
+            EditText e = (EditText) v;
+            e.setMaxWidth((int) VdsUi.dp(this, LayoutPolicy.DETAIL_INPUT_MAX_DP));
+            return;
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            if (g instanceof LinearLayout
+                    && ((LinearLayout) g).getOrientation()
+                            == LinearLayout.HORIZONTAL
+                    && g.getChildCount() >= 2
+                    && g.getChildAt(0) instanceof Button) {
+                android.view.ViewGroup.LayoutParams rowLp = g.getLayoutParams();
+                if (rowLp instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams rll =
+                            (LinearLayout.LayoutParams) rowLp;
+                    int widthDp = getResources().getConfiguration().screenWidthDp;
+                    int railDp = LayoutPolicy.railWidthDp(railExpanded);
+                    int listDp = LayoutPolicy.listPaneWidthDp(widthDp, railExpanded);
+                    int chromeDp = 12 + (LayoutPolicy.windowClass(widthDp)
+                            == LayoutPolicy.WindowClass.MEDIUM ? 32 : 40);
+                    int availDp = Math.max(0, widthDp - railDp - listDp - chromeDp);
+                    rll.width = availDp > LayoutPolicy.DETAIL_BUTTON_ROW_MAX_DP
+                            ? (int) VdsUi.dp(this,
+                                    LayoutPolicy.DETAIL_BUTTON_ROW_MAX_DP)
+                            : LinearLayout.LayoutParams.MATCH_PARENT;
+                    rll.gravity = android.view.Gravity.START;
+                    g.setLayoutParams(rll);
+                }
+            }
+            for (int i = 0; i < g.getChildCount(); i++) {
+                tuneWideDetailTree(g.getChildAt(i));
+            }
         }
     }
 
@@ -1395,16 +1549,18 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Icon rail (wide): hamburger top expanding labels in place,
-     *  selected destination in a light rounded pill, dotted
-     *  separator before the secondary destinations. */
+    /** Navigation rail (wide): compact labeled vertical rail (80dp) on
+     *  medium/expanded, expanded horizontal-label rail (208dp) on large
+     *  or when toggled via hamburger. Dotted separator before secondary
+     *  destinations. */
     private View buildRail(String[] labels) {
         int[] icons = {R.drawable.ic_nav_status,
                 R.drawable.ic_nav_plugins, R.drawable.ic_nav_relay,
                 R.drawable.ic_nav_log};
         wideRail = new LinearLayout(this);
         wideRail.setOrientation(LinearLayout.VERTICAL);
-        wideRail.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        wideRail.setGravity(android.view.Gravity.TOP
+                | android.view.Gravity.CENTER_HORIZONTAL);
         wideRail.setBackgroundColor(VdsUi.bg(this));
         int p = (int) VdsUi.dp(this, 8);
         wideRail.setPadding(p, p, p, p);
@@ -1412,15 +1568,16 @@ public class MainActivity extends Activity {
                 (int) VdsUi.dp(this,
                         LayoutPolicy.railWidthDp(railExpanded)),
                 LinearLayout.LayoutParams.MATCH_PARENT));
-        wideBurger = railItem(R.drawable.ic_menu, "Menu",
+        wideBurger = railItem(R.drawable.ic_menu, "Menu", true,
                 () -> toggleRail());
-        wideBurger.setContentDescription("Expand menu");
+        wideBurger.setContentDescription(railExpanded
+                ? "Collapse menu" : "Expand menu");
         wideRail.addView(wideBurger);
         wideRailItems = new LinearLayout[labels.length];
         for (int i = 0; i < labels.length; i++) {
             if (i == 2) wideRail.addView(dottedSeparator());
             final int idx = i;
-            wideRailItems[i] = railItem(icons[i], labels[i],
+            wideRailItems[i] = railItem(icons[i], labels[i], false,
                     () -> selectUnit(wideAnchorUnits[idx]));
             wideRail.addView(wideRailItems[i]);
         }
@@ -1429,96 +1586,149 @@ public class MainActivity extends Activity {
     }
 
     private LinearLayout railItem(int iconRes, String label,
-            Runnable onTap) {
+            boolean isBurger, Runnable onTap) {
         LinearLayout item = new LinearLayout(this);
-        item.setOrientation(LinearLayout.HORIZONTAL);
-        item.setGravity(android.view.Gravity.CENTER_VERTICAL
-                | android.view.Gravity.CENTER);
         item.setContentDescription(label);
         item.setClickable(true);
         item.setFocusable(true);
-        item.setMinimumHeight((int) VdsUi.dp(this, 48));
+        item.setTag(isBurger);
+
+        android.widget.FrameLayout iconWrap =
+                new android.widget.FrameLayout(this);
         android.widget.ImageView icon = new android.widget.ImageView(this);
         android.graphics.drawable.Drawable d = getDrawable(iconRes);
         if (d != null) icon.setImageDrawable(d.mutate());
-        icon.setLayoutParams(new LinearLayout.LayoutParams(
-                (int) VdsUi.dp(this, 24), (int) VdsUi.dp(this, 24)));
-        item.addView(icon);
-        TextView t = VdsUi.text(this, label, 15, 500,
+        int iconSize = (int) VdsUi.dp(this, 24);
+        iconWrap.addView(icon, new android.widget.FrameLayout.LayoutParams(
+                iconSize, iconSize, android.view.Gravity.CENTER));
+        item.addView(iconWrap);
+
+        TextView t = VdsUi.text(this, label, railExpanded ? 14 : 11, 500,
                 VdsUi.textPrimary(this));
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        tlp.setMargins((int) VdsUi.dp(this, 12), 0, 0, 0);
-        t.setLayoutParams(tlp);
-        t.setVisibility(railExpanded ? View.VISIBLE : View.GONE);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         item.addView(t);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (int) VdsUi.dp(this, 52));
-        lp.setMargins(0, (int) VdsUi.dp(this, 2), 0,
-                (int) VdsUi.dp(this, 2));
-        item.setLayoutParams(lp);
-        item.setPadding((int) VdsUi.dp(this, 8), 0,
-                (int) VdsUi.dp(this, 8), 0);
+
+        applyRailItemLayout(item, isBurger, railExpanded);
         item.setOnClickListener(v -> onTap.run());
         return item;
     }
 
-    /** Hamburger toggle: widen the rail and show labels in place;
-     *  content views are never rebuilt, so field text survives. */
+    private void applyRailItemLayout(LinearLayout item, boolean isBurger,
+            boolean expanded) {
+        android.widget.FrameLayout iconWrap =
+                (android.widget.FrameLayout) item.getChildAt(0);
+        TextView t = (TextView) item.getChildAt(1);
+        if (expanded) {
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(android.view.Gravity.CENTER_VERTICAL
+                    | android.view.Gravity.START);
+            item.setMinimumHeight((int) VdsUi.dp(this, 48));
+            item.setPadding((int) VdsUi.dp(this, 14), 0,
+                    (int) VdsUi.dp(this, 12), 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (int) VdsUi.dp(this, 48));
+            lp.setMargins(0, (int) VdsUi.dp(this, 2), 0,
+                    (int) VdsUi.dp(this, 2));
+            item.setLayoutParams(lp);
+            iconWrap.setLayoutParams(new LinearLayout.LayoutParams(
+                    (int) VdsUi.dp(this, 24),
+                    (int) VdsUi.dp(this, 24)));
+            t.setTextSize(14);
+            t.setGravity(android.view.Gravity.START
+                    | android.view.Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            tlp.setMargins((int) VdsUi.dp(this, 12), 0, 0, 0);
+            t.setLayoutParams(tlp);
+            t.setVisibility(View.VISIBLE);
+        } else {
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(android.view.Gravity.CENTER);
+            int minH = isBurger ? (int) VdsUi.dp(this, 48)
+                    : (int) VdsUi.dp(this, 56);
+            item.setMinimumHeight(minH);
+            item.setPadding((int) VdsUi.dp(this, 2),
+                    (int) VdsUi.dp(this, isBurger ? 8 : 6),
+                    (int) VdsUi.dp(this, 2),
+                    (int) VdsUi.dp(this, isBurger ? 8 : 6));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, (int) VdsUi.dp(this, isBurger ? 0 : 2), 0,
+                    (int) VdsUi.dp(this, isBurger ? 6 : 2));
+            item.setLayoutParams(lp);
+            iconWrap.setLayoutParams(new LinearLayout.LayoutParams(
+                    (int) VdsUi.dp(this, isBurger ? 40 : 56),
+                    (int) VdsUi.dp(this, isBurger ? 40 : 32)));
+            t.setTextSize(11);
+            t.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            tlp.setMargins(0, (int) VdsUi.dp(this, 3), 0, 0);
+            t.setLayoutParams(tlp);
+            t.setVisibility(isBurger ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    /** Hamburger toggle: switch between compact labeled vertical rail (80dp)
+     *  and expanded horizontal-label rail (208dp) without rebuilding views. */
     private void toggleRail() {
         railExpanded = !railExpanded;
         wideRail.setLayoutParams(new LinearLayout.LayoutParams(
                 (int) VdsUi.dp(this,
                         LayoutPolicy.railWidthDp(railExpanded)),
                 LinearLayout.LayoutParams.MATCH_PARENT));
-        wideListScroll.setLayoutParams(new LinearLayout.LayoutParams(
+        wideListPane.setLayoutParams(new LinearLayout.LayoutParams(
                 (int) VdsUi.dp(this, LayoutPolicy.listPaneWidthDp(
                         getResources().getConfiguration().screenWidthDp,
                         railExpanded)),
                 LinearLayout.LayoutParams.MATCH_PARENT));
-        LinearLayout[] all = new LinearLayout[wideRailItems.length + 1];
-        all[0] = wideBurger;
-        System.arraycopy(wideRailItems, 0, all, 1,
-                wideRailItems.length);
-        for (LinearLayout item : all) {
-            item.setGravity(android.view.Gravity.CENTER_VERTICAL
-                    | (railExpanded ? android.view.Gravity.START
-                            : android.view.Gravity.CENTER));
-            item.setPadding((int) VdsUi.dp(this, railExpanded ? 14 : 8),
-                    0, (int) VdsUi.dp(this, 8), 0);
-            if (item.getChildCount() > 1) {
-                item.getChildAt(1).setVisibility(
-                        railExpanded ? View.VISIBLE : View.GONE);
-            }
+        applyRailItemLayout(wideBurger, true, railExpanded);
+        styleRailItem(wideBurger, false);
+        for (int i = 0; i < wideRailItems.length; i++) {
+            applyRailItemLayout(wideRailItems[i], false, railExpanded);
+            styleRailItem(wideRailItems[i], i == lastAnchorUnit);
         }
         wideBurger.setContentDescription(railExpanded
                 ? "Collapse menu" : "Expand menu");
+        if (wideDetailCol != null) {
+            tuneWideDetailTree(wideDetailCol);
+        }
     }
 
-    /** Selected: light rounded pill. Inactive: transparent. */
+    /** Selected: pill around the full row (expanded) or around the icon
+     *  (compact, Material 3 Navigation Rail style). Inactive: transparent. */
     private void styleRailItem(LinearLayout item, boolean active) {
-        if (item == null) return;
+        if (item == null || item.getChildCount() < 2) return;
+        android.widget.FrameLayout iconWrap =
+                (android.widget.FrameLayout) item.getChildAt(0);
+        TextView t = (TextView) item.getChildAt(1);
         android.graphics.drawable.GradientDrawable g =
                 new android.graphics.drawable.GradientDrawable();
         g.setColor(active ? VdsUi.selectedFill(this)
                 : android.graphics.Color.TRANSPARENT);
         g.setCornerRadius(VdsUi.dp(this, 500));
-        item.setBackground(g);
+        if (railExpanded) {
+            item.setBackground(g);
+            iconWrap.setBackground(null);
+        } else {
+            item.setBackground(null);
+            iconWrap.setBackground(g);
+        }
         int color = active ? VdsUi.textPrimary(this)
                 : VdsUi.textSecondary(this);
-        for (int i = 0; i < item.getChildCount(); i++) {
-            View c = item.getChildAt(i);
-            if (c instanceof android.widget.ImageView) {
-                ((android.widget.ImageView) c).setImageTintList(
-                        android.content.res.ColorStateList.valueOf(color));
-            } else if (c instanceof TextView) {
-                TextView t = (TextView) c;
-                t.setTextColor(color);
-                t.setTypeface(VdsUi.weight(active ? 600 : 500));
-            }
+        if (iconWrap.getChildCount() > 0
+                && iconWrap.getChildAt(0) instanceof android.widget.ImageView) {
+            ((android.widget.ImageView) iconWrap.getChildAt(0))
+                    .setImageTintList(
+                            android.content.res.ColorStateList.valueOf(color));
         }
+        t.setTextColor(color);
+        t.setTypeface(VdsUi.weight(active ? 600 : 500));
     }
 
     /** Dotted separator before secondary destinations. */
@@ -1542,9 +1752,9 @@ public class MainActivity extends Activity {
         };
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (int) VdsUi.dp(this, 16));
-        lp.setMargins(0, (int) VdsUi.dp(this, 6), 0,
-                (int) VdsUi.dp(this, 6));
+                (int) VdsUi.dp(this, 12));
+        lp.setMargins(0, (int) VdsUi.dp(this, 4), 0,
+                (int) VdsUi.dp(this, 4));
         v.setLayoutParams(lp);
         return v;
     }
@@ -1840,5 +2050,6 @@ public class MainActivity extends Activity {
             }
             pluginsRoot.addView(card);
         }
+        tuneWideDetailTree(pluginsRoot);
     }
 }
