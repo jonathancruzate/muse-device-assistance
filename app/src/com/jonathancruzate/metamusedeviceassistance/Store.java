@@ -152,27 +152,6 @@ public final class Store {
     public static final String K_SHELL_LAST_OK = "shell_last_ok";
     public static final String K_SHELL_LAST_MS = "shell_last_ms";
     public static final String K_SHELL_LAST_AT = "shell_last_at";
-    // v1.20 local channel (Muse Launcher Pack): pairing token +
-    // pending claim window + execution bookkeeping. The token value
-    // itself is never logged and never leaves this app except to
-    // the cert-verified pack at claim time.
-    public static final String K_LC_TOKEN = "lc_token";
-    public static final String K_LC_PENDING_TOKEN = "lc_pending_token";
-    public static final String K_LC_PENDING_UNTIL = "lc_pending_until";
-    public static final String K_LC_PAIRED_AT = "lc_paired_at";
-    public static final String K_LC_LAST_TEMPLATE = "lc_last_template";
-    public static final String K_LC_LAST_OK = "lc_last_ok";
-    public static final String K_LC_LAST_AT = "lc_last_at";
-    public static final String K_LC_LAST_MS = "lc_last_ms";
-    public static final String K_LC_COUNT = "lc_count";
-    public static final String K_LC_REFUSED = "lc_refused";
-    public static final String K_LC_WINDOW_START = "lc_window_start";
-    public static final String K_LC_WINDOW_COUNT = "lc_window_count";
-    // v1.37 local pairing fix: last refusal reason + timestamp, so a
-    // failed pairing attempt is diagnosable from the relay report
-    // instead of only from the on-device log.
-    public static final String K_LC_LAST_REFUSAL = "lc_last_refusal";
-    public static final String K_LC_LAST_REFUSAL_AT = "lc_last_refusal_at";
 
     // v1.5 extension pack — native (on-device) commands.
     // Routine firing (v1.35) — last routine_fire attempt's

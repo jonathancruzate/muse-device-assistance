@@ -56,7 +56,6 @@ public class MainActivity extends Activity {
     private boolean syncingPushCheck;
     private EditText pairAddrField;
     private EditText pairCodeField;
-    private TextView lcView;
     private TextView probeView;
     private TextView logView;
     private EditText baseUrlField;
@@ -707,33 +706,6 @@ public class MainActivity extends Activity {
             pushChecks[i] = cb;
             root.addView(cb);
         }
-
-        TextView lcLabel = new TextView(this);
-        lcLabel.setText("Launcher Pack");
-        lcLabel.setTextSize(16);
-        root.addView(lcLabel);
-
-        TextView lcHint = new TextView(this);
-        lcHint.setText("The Muse Launcher Pack widgets can run the same "
-                + "allowlisted commands as the Relay channel, locally: "
-                + "opening the pairing window below mints a one-time token "
-                + "the pack claims (its app signature is verified first). "
-                + "Revoke here or in the pack's setup at any time.");
-        root.addView(lcHint);
-
-        lcView = new TextView(this);
-        lcView.setText(LocalChannel.statusText(this));
-        root.addView(lcView);
-
-        root.addView(button("Open pairing window (5 min)", v -> {
-            LocalChannel.openPairingWindow(this);
-            lcView.setText(LocalChannel.statusText(this));
-        }));
-
-        root.addView(button("Revoke Launcher Pack pairing", v -> {
-            LocalChannel.revokePairing(this);
-            lcView.setText(LocalChannel.statusText(this));
-        }));
 
         TextView settingsLabel = new TextView(this);
         settingsLabel.setText("Relay");

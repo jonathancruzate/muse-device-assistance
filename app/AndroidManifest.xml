@@ -222,16 +222,6 @@
         <!-- Ground truth: reads the Modes and Routines app's own status
              notifications on-device (the same dump text the server-side
              system already treats as ground truth). -->
-        <!-- v1.20: Muse Launcher Pack local channel. Exported
-             because the pack is a different app; every call is
-             authenticated inside the provider (calling package +
-             signing certificate + pairing token). No query /
-             insert / update / delete surface exists. -->
-        <provider
-            android:name=".LocalChannel"
-            android:authorities="com.jonathancruzate.metamusedeviceassistance.localchannel"
-            android:exported="true" />
-
         <service android:name=".GroundTruthListener"
             android:label="Muse Device Assistance"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"

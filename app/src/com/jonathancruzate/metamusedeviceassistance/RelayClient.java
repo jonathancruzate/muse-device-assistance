@@ -176,9 +176,6 @@ public final class RelayClient {
             body.put("shell_bridge", ShellBridge.snapshot(ctx));
             // v1.57.0: Shizuku optional boost tier state.
             body.put("shizuku", ShizukuBoost.snapshot(ctx));
-            // v1.20: Muse Launcher Pack local channel state
-            // (paired / counts / last) — never the token.
-            if (!nonPhone) body.put("local_channel", LocalChannel.snapshot(ctx));
             // v1.26/v1.31.0: Duo companion state — Duo only.
             // Since the extraction this is the Duo Companion
             // plugin's snapshot, passed through by DuoRouter

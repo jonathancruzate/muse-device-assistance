@@ -212,10 +212,6 @@ public class GroundTruthListener extends NotificationListenerService {
                     + " mode=" + mode + " running=\"" + running + "\""
                     + (mode.equals(prevMode) ? "" : " (changed from " + prevMode + ")"));
             BridgeService.requestCycle(ctx, "ground-truth");
-            if (!mode.equals(prevMode)) {
-                // v1.20: poke the Muse Launcher Pack (Section 7.3).
-                ContextBroadcasts.sendModeChanged(ctx, mode);
-            }
         }
     }
 

@@ -77,11 +77,10 @@ public final class ShellBridge {
     }
 
     /**
-     * The gated execution core, shared by the Relay channel
-     * (tick, above) and the v1.20 local channel (LocalChannel):
-     * the SAME ShellAllowlist gates, the SAME native dispatch,
-     * the SAME loopback execution. Callers own their own result
-     * reporting and bookkeeping. Never throws.
+     * The gated execution core for the Relay channel (tick, above):
+     * the ShellAllowlist gates, native dispatch, and loopback
+     * execution. Callers own their own result reporting and
+     * bookkeeping. Never throws.
      */
     // v1.57.2: track in-flight command execution so ShizukuBoost never
     // self-restarts mid-command.
