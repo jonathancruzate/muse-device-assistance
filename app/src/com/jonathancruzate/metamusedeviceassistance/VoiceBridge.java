@@ -61,15 +61,19 @@ public final class VoiceBridge {
      *  Jonathan INTO the live session (the session-live hook holds
      *  the typing until the session is detected, v1.16), while the
      *  app is open and before the return to his last app.
-     *  Mechanical by design (Jonathan, 2026-11-11):
-     *  it says only that the session was fired by voice mode and
-     *  where the meaning lives — ~/workspace/voice_context.md,
-     *  written by the firing Muse before firing, read by the
-     *  session-side Muse before it speaks. Never put call-specific
-     *  content in this string; that is what the file is for. */
+     *  Since v1.50 this string is ONLY the no-arg legacy fallback:
+     *  a `voice_call` fired with payload args types the payload
+     *  itself (direct context injection, see executeCombined's
+     *  two-arg form), and this marker is used solely when the fire
+     *  carries no payload, so existing no-arg firers keep working.
+     *  Mechanical by design (Jonathan, 2026-11-11): it says only
+     *  that the session was fired by voice mode and where the
+     *  meaning lives. Never put call-specific content in this
+     *  string; call-specific content rides the payload args. */
     public static final String VOICE_CONTEXT_MARKER =
-            "This was fired by voice mode. Stay quiet until you read"
-            + " the voice context, then speak first.";
+            "[Device Assistance automation: voice_call - no payload supplied]"
+            + " This was fired by voice mode automation. Stay quiet until you"
+            + " read the voice context, then speak first.";
 
     /** How long the session-live hook (v1.16) holds the prompt
      *  while it polls for the live session before typing anyway.
@@ -98,7 +102,29 @@ public final class VoiceBridge {
      * Never throws.
      */
     public static LoopbackAdb.Result executeCombined(Context ctx) {
+        return executeCombined(ctx, null);
+    }
+
+    /**
+     * The combined fire with a direct payload (v1.50): when
+     * payload is non-null and non-empty, the payload itself is
+     * queued as the bridge text and typed as Jonathan into the
+     * live session — the semantic context rides the command, no
+     * voice_context file and no chat pre-send. When payload is
+     * null or empty, this is exactly the legacy no-arg fire: the
+     * fixed VOICE_CONTEXT_MARKER is typed instead. All mechanics
+     * (hold-for-CONNECTED typing, post-send dwell, PiP return
+     * last, locked-screen gate) are shared and untouched.
+     */
+    public static LoopbackAdb.Result executeCombined(Context ctx, String payload) {
         long t0 = System.currentTimeMillis();
+        boolean hasPayload = payload != null && !payload.isEmpty();
+        String typedText = hasPayload
+                ? ShellAllowlist.normalizeAutomationText(
+                        payload, ShellAllowlist.VOICE_CALL_FALLBACK_LABEL)
+                : VOICE_CONTEXT_MARKER;
+        String typedKind = hasPayload
+                ? "typed text " + typedText.length() + " chars" : "marker";
         VoiceAccessibilityService svc = VoiceAccessibilityService.instance;
         if (svc == null) {
             return new LoopbackAdb.Result(false, "",
@@ -127,15 +153,18 @@ public final class VoiceBridge {
         boolean live = VoiceState.isActive(ctx)
                 && svc.observeVoiceSessionUi()
                         == VoiceAccessibilityService.UI_PRESENT;
-        VoiceState.bridgeText = VOICE_CONTEXT_MARKER;
+        VoiceState.bridgeText = typedText;
         VoiceState.awaitingBridgeSend = true;
         if (live) {
             VoiceState.combinedCallPending = false;
             svc.kickBridgeHunt();
             BridgeLog.log(ctx, "VOICE", "voice_call: session already"
-                    + " live; marker queued");
+                    + " live; " + typedKind + " queued");
             return new LoopbackAdb.Result(true,
-                    "voice_call: session already live, marker queued",
+                    hasPayload
+                    ? "voice_call: session already live, typed text "
+                            + typedText.length() + " chars queued"
+                    : "voice_call: session already live, marker queued",
                     System.currentTimeMillis() - t0, null);
         }
         // Queue the marker BEFORE the launch, and mark the combined
@@ -153,10 +182,13 @@ public final class VoiceBridge {
         svc.armCombinedWatchdog();
         VoiceLauncher.launchVoice(ctx);
         BridgeLog.log(ctx, "VOICE", "voice_call dispatched: voice"
-                + " starting; marker types while app is open;"
+                + " starting; " + typedKind + " types while app is open;"
                 + " return to last app is the last step");
         return new LoopbackAdb.Result(true,
-                "voice_call dispatched (voice, marker, then return)",
+                hasPayload
+                ? "voice_call dispatched (voice, typed text "
+                        + typedText.length() + " chars, then return)"
+                : "voice_call dispatched (voice, marker, then return)",
                 System.currentTimeMillis() - t0, null);
     }
 
@@ -235,7 +267,9 @@ public final class VoiceBridge {
         // the payload types only once the session is observably
         // CONNECTED — a prompt typed before the session exists
         // lands as pre-session history and the opener ignores it.
-        VoiceState.bridgeText = payload;
+        String typedText = ShellAllowlist.normalizeAutomationText(
+                payload, ShellAllowlist.PLUGIN_VOICE_FALLBACK_LABEL);
+        VoiceState.bridgeText = typedText;
         VoiceState.awaitingBridgeSend = true;
         VoiceState.noPipReturnFire = noPipReturn;
         VoiceState.holdBridgeForSessionLive = true;
