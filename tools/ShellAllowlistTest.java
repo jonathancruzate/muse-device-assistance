@@ -98,13 +98,43 @@ public class ShellAllowlistTest {
     expect(ShellAllowlist.isNativeTemplate("voice_call"), "voice_call is native template");
     ShellAllowlist.NativeGate vcNone = ShellAllowlist.checkNative("voice_call", List.of());
     expect(vcNone.allowed && "voice_call".equals(vcNone.op) && vcNone.arg == null, "voice_call no-arg allowed with null arg (legacy marker fallback)");
+    String vcGenericPrefix = "[Device Assistance automation: voice_call - automation wake] ";
+    String vbGenericPrefix = "[Device Assistance automation: voice_bridge - automation message] ";
     ShellAllowlist.NativeGate vcPayload = ShellAllowlist.checkNative("voice_call",
         List.of("Time", "to", "head", "out", "for", "the", "office."));
     expect(vcPayload.allowed && "voice_call".equals(vcPayload.op)
-        && "Time to head out for the office.".equals(vcPayload.arg), "voice_call phrase args allowed and joined with single spaces");
+        && (vcGenericPrefix + "Time to head out for the office.").equals(vcPayload.arg), "voice_call unlabeled phrase args get generic prefix");
     ShellAllowlist.NativeGate vcPhrase = ShellAllowlist.checkNative("voice_call",
         List.of("Time to head out", "for the office."));
-    expect(vcPhrase.allowed && "Time to head out for the office.".equals(vcPhrase.arg), "voice_call quoted phrase args joined correctly");
+    expect(vcPhrase.allowed && (vcGenericPrefix + "Time to head out for the office.").equals(vcPhrase.arg), "voice_call unlabeled quoted phrase args joined and prefixed");
+    String specificLabel = "[Device Assistance automation: calendar voice heads-up - evening schedule reminder] Gym starts at 5:00 PM.";
+    ShellAllowlist.NativeGate vcSpecific = ShellAllowlist.checkNative("voice_call",
+        List.of(specificLabel));
+    expect(vcSpecific.allowed && specificLabel.equals(vcSpecific.arg), "voice_call specific well-formed label preserved verbatim");
+    String[] malformed = new String[] {
+        "[Device Assistance automation:  - reason] msg",
+        "[Device Assistance automation: auto - ] msg",
+        "[Device Assistance automation: auto - reason]",
+        "[Device Assistance automation: auto - reason]   ",
+        "[Device Assistance automation: auto] msg",
+        "[Device Assistance automation: [auto] - reason] msg",
+        "[Device Assistance automation: auto - [reason]] msg"
+    };
+    for (String bad : malformed) {
+        ShellAllowlist.NativeGate badGate = ShellAllowlist.checkNative("voice_call", List.of(bad));
+        expect(badGate.allowed && (vcGenericPrefix + bad).equals(badGate.arg), "voice_call malformed label gets generic prefix: " + bad);
+    }
+    ShellAllowlist.NativeGate vbUnlabeled = ShellAllowlist.checkNative("voice_bridge",
+        List.of("Heads", "up."));
+    expect(vbUnlabeled.allowed && "voice_bridge".equals(vbUnlabeled.op)
+        && (vbGenericPrefix + "Heads up.").equals(vbUnlabeled.arg), "voice_bridge unlabeled payload gets generic prefix");
+    ShellAllowlist.NativeGate vbSpecific = ShellAllowlist.checkNative("voice_bridge",
+        List.of(specificLabel));
+    expect(vbSpecific.allowed && specificLabel.equals(vbSpecific.arg), "voice_bridge specific well-formed label preserved verbatim");
+    java.util.List<String> vcOverNorm = new java.util.ArrayList<>();
+    for (int i = 0; i < 7; i++) vcOverNorm.add("x".repeat(250));
+    vcOverNorm.add("x".repeat(200));
+    expect(!ShellAllowlist.checkNative("voice_call", vcOverNorm).allowed, "voice_call normalized payload over 2000 chars refused");
     expect(!ShellAllowlist.checkNative("voice_call", List.of("don't")).allowed, "voice_call banned character (apostrophe) refused");
     expect(!ShellAllowlist.checkNative("voice_call", List.of("say \"hi\"")).allowed, "voice_call banned character (double quote) refused");
     expect(!ShellAllowlist.checkNative("voice_call", List.of("back\\slash")).allowed, "voice_call banned character (backslash) refused");

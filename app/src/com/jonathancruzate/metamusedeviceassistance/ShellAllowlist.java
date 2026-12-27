@@ -874,18 +874,72 @@ public final class ShellAllowlist {
         return new NativeGate(true, template, null, sb.toString());
     }
 
+    static final String AUTOMATION_LABEL_PREFIX =
+            "[Device Assistance automation: ";
+    static final String AUTOMATION_LABEL_SEPARATOR = " - ";
+    static final String VOICE_CALL_FALLBACK_LABEL =
+            "[Device Assistance automation: voice_call - automation wake]";
+    static final String VOICE_BRIDGE_FALLBACK_LABEL =
+            "[Device Assistance automation: voice_bridge - automation message]";
+    static final String PLUGIN_VOICE_FALLBACK_LABEL =
+            "[Device Assistance automation: plugin voice request - plugin requested voice activation]";
+    private static final int MAX_TYPED_TEXT_LEN = 2000;
+
+    /*
+     * Require an exact [Device Assistance automation: <automation> - <reason>]
+     * header followed by a single space and a non-empty message body, with no
+     * nested brackets or blank fields. Anything else is treated as unlabeled
+     * so malformed or spoofed headers can never masquerade as specific labels.
+     * Jonathan's order Dec 25, 2026: a DA wake must never read like him.
+     */
+    static boolean hasAutomationLabel(String text) {
+        if (text == null || !text.startsWith(AUTOMATION_LABEL_PREFIX)) {
+            return false;
+        }
+        int start = AUTOMATION_LABEL_PREFIX.length();
+        int close = text.indexOf(']', start);
+        if (close < 0) return false;
+        String inner = text.substring(start, close);
+        if (inner.indexOf('[') >= 0 || inner.indexOf(']') >= 0) {
+            return false;
+        }
+        int sep = inner.indexOf(AUTOMATION_LABEL_SEPARATOR);
+        if (sep < 0) return false;
+        String automation = inner.substring(0, sep).trim();
+        String reason = inner.substring(
+                sep + AUTOMATION_LABEL_SEPARATOR.length()).trim();
+        if (automation.isEmpty() || reason.isEmpty()) return false;
+        if (close + 1 >= text.length() || text.charAt(close + 1) != ' ') {
+            return false;
+        }
+        return !text.substring(close + 2).trim().isEmpty();
+    }
+
+    /*
+     * Preserve callers that already carry a well-formed automation label
+     * verbatim; wrap unlabeled or malformed payloads with the op's generic
+     * fallback label so Muse never mistakes an automation wake for Jonathan.
+     */
+    static String normalizeAutomationText(String text, String fallbackLabel) {
+        if (hasAutomationLabel(text)) return text;
+        return fallbackLabel + " " + text;
+    }
+
     /**
      * The voice_bridge gate (v1.14): the command's args are the
      * words of one bridge message, joined here with single spaces
      * into the single typed value VoiceBridge consumes. Rules:
-     * at least one arg; each arg 1..256 chars; joined total at
+     * at least one arg; each arg 1..256 chars; normalized total at
      * most 2000 chars; no control characters and no quote /
      * backtick characters in any arg (the text is logged and
-     * rendered, never parsed — this is belt-and-braces). The
-     * joined text rides NativeGate.arg.
+     * rendered, never parsed — this is belt-and-braces). Since
+     * v1.58.4 the typed text always carries the automation label
+     * above; a caller-supplied specific label is preserved, an
+     * unlabeled message gets the generic voice_bridge label. The
+     * normalized text rides NativeGate.arg.
      */
     private static NativeGate checkVoiceBridge(List<String> args) {
-        return checkJoinedText("voice_bridge", args);
+        return checkJoinedText("voice_bridge", args, VOICE_BRIDGE_FALLBACK_LABEL);
     }
 
     /**
@@ -894,11 +948,13 @@ public final class ShellAllowlist {
      * null arg, and VoiceBridge falls back to the fixed marker.
      * One or more args are the call payload itself, validated
      * exactly like voice_bridge text by the shared helper below
-     * and carried on NativeGate.arg.
+     * and carried on NativeGate.arg. Since v1.58.4 the payload
+     * always carries the automation label above, naming which
+     * automation fired and why when the caller supplies it.
      */
     private static NativeGate checkVoiceCall(List<String> args) {
         if (args.isEmpty()) return nAllow("voice_call");
-        return checkJoinedText("voice_call", args);
+        return checkJoinedText("voice_call", args, VOICE_CALL_FALLBACK_LABEL);
     }
 
     /**
@@ -906,10 +962,11 @@ public final class ShellAllowlist {
      * args are the words/phrases of one typed message, joined here
      * with single spaces into the single typed value the named op
      * consumes. Rules: at least one arg; each arg 1..256 chars;
-     * joined total at most 2000 chars; no control characters and
-     * no " ' ` \ characters in any arg.
+     * normalized total at most 2000 chars; no control characters
+     * and no " ' ` \ characters in any arg.
      */
-    private static NativeGate checkJoinedText(String op, List<String> args) {
+    private static NativeGate checkJoinedText(
+            String op, List<String> args, String fallbackLabel) {
         if (args.isEmpty()) return nRefuse("needs <text...>");
         StringBuilder sb = new StringBuilder();
         for (String a : args) {
@@ -925,9 +982,15 @@ public final class ShellAllowlist {
             }
             if (sb.length() > 0) sb.append(' ');
             sb.append(a);
-            if (sb.length() > 2000) return nRefuse("text too long");
+            if (sb.length() > MAX_TYPED_TEXT_LEN) {
+                return nRefuse("typed text too long");
+            }
         }
-        return new NativeGate(true, op, null, sb.toString());
+        String normalized = normalizeAutomationText(sb.toString(), fallbackLabel);
+        if (normalized.length() > MAX_TYPED_TEXT_LEN) {
+            return nRefuse("typed text too long");
+        }
+        return new NativeGate(true, op, null, normalized);
     }
 
     /**
